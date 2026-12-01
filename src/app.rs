@@ -155,13 +155,12 @@ impl Dispatch<WlRegistry, ()> for AppData {
         else {
             return;
         };
+        crate::debug!("global {interface} v{version}");
         match interface.as_str() {
             "river_window_manager_v1" => {
                 const VERSION: u32 = 6;
                 if version < VERSION {
-                    eprintln!(
-                        "tailrace: river_window_manager_v1 v{version}, need at least v{VERSION}"
-                    );
+                    crate::error!("river_window_manager_v1 v{version}, need at least v{VERSION}");
                     std::process::exit(1);
                 }
                 state.river_wm = Some(registry.bind(name, VERSION, qh, ()));
@@ -169,9 +168,7 @@ impl Dispatch<WlRegistry, ()> for AppData {
             "river_xkb_bindings_v1" => {
                 const VERSION: u32 = 3;
                 if version < VERSION {
-                    eprintln!(
-                        "tailrace: river_xkb_bindings_v1 v{version}, need at least v{VERSION}"
-                    );
+                    crate::error!("river_xkb_bindings_v1 v{version}, need at least v{VERSION}");
                     std::process::exit(1);
                 }
                 state.river_xkb = Some(registry.bind(name, VERSION, qh, ()));
@@ -179,9 +176,7 @@ impl Dispatch<WlRegistry, ()> for AppData {
             "river_layer_shell_v1" => {
                 const VERSION: u32 = 1;
                 if version < VERSION {
-                    eprintln!(
-                        "tailrace: river_layer_shell_v1 v{version}, need at least v{VERSION}"
-                    );
+                    crate::error!("river_layer_shell_v1 v{version}, need at least v{VERSION}");
                     std::process::exit(1);
                 }
                 state.river_layer_shell = Some(registry.bind(name, VERSION, qh, ()));
@@ -219,7 +214,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for AppData {
         use crate::river::river_window_manager_v1::Event;
         match event {
             Event::Unavailable => {
-                eprintln!("tailrace: another window manager is already running for this session");
+                crate::error!("another window manager is already running for this session");
                 std::process::exit(1);
             }
             Event::Finished => {
@@ -382,7 +377,7 @@ pub fn manage(state: &mut AppData) {
     if state.seats.is_empty() {
         if !state.warned_missing_seat {
             state.warned_missing_seat = true;
-            eprintln!("tailrace: no seat yet, waiting for river_seat_v1");
+            crate::warn!("no seat yet, waiting for river_seat_v1");
         }
         return;
     }

@@ -16,6 +16,7 @@ it; `README.md` covers user-facing behaviour.
 | File | Contents |
 |---|---|
 | `main.rs` | Arguments, the Wayland connection and the event loop (a `poll` on the compositor fd and the control socket) |
+| `log.rs` | Level-filtered stderr logging: `TAILRACE_LOG`, `-v`/`-q`, the `error!`…`trace!` macros |
 | `ctl.rs` | Control socket: window snapshot, the `focus` verb, socket permissions and the uid check |
 | `app.rs` | `AppData` (protocol globals + binding lists), registry binds, `manage()` |
 | `wm.rs`, `types.rs` | Derived state: outputs, workspaces, windows, status, config |

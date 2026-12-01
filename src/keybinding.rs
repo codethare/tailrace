@@ -71,7 +71,7 @@ pub fn setup_keybindings(state: &mut crate::app::AppData) {
     let qh = state.qh.clone();
     let config = state.wm.config.clone();
     let Some(xkb_bindings) = state.river_xkb.clone() else {
-        eprintln!("tailrace: river_xkb_bindings_v1 missing, no keybindings");
+        crate::warn!("river_xkb_bindings_v1 missing, no keybindings");
         return;
     };
     for seat_state in &mut state.seats {
@@ -80,14 +80,11 @@ pub fn setup_keybindings(state: &mut crate::app::AppData) {
         }
         for kb in &config.keybindings {
             let Some(keysym) = parse_key(&kb.key) else {
-                eprintln!("tailrace: unknown keysym '{}'", kb.key);
+                crate::warn!("unknown keysym '{}'", kb.key);
                 continue;
             };
             let Ok(mods) = parse_modifiers(&kb.modifiers) else {
-                eprintln!(
-                    "tailrace: invalid modifiers {:?} for key '{}'",
-                    kb.modifiers, kb.key
-                );
+                crate::warn!("invalid modifiers {:?} for key '{}'", kb.modifiers, kb.key);
                 continue;
             };
             let proxy = xkb_bindings.get_xkb_binding(&seat_state.river_seat, keysym, mods, &qh, ());
@@ -156,7 +153,7 @@ fn reload_config(state: &mut crate::app::AppData) {
             // a read or parse error is not, and the user needs to see which
             // key or line is wrong.
             if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("tailrace: config reload failed, keeping the running config:\n{e}");
+                crate::error!("config reload failed, keeping the running config:\n{e}");
             }
             return;
         }

@@ -66,6 +66,11 @@ tailrace itself takes `-c/--config <path>` to read a specific config file,
 `--check-config` to parse the config, report any error and exit without
 starting, `--help` and `--version`.
 
+Logs go to stderr as `tailrace: <level>: <message>`. The default level is
+`info`; set `TAILRACE_LOG` to `off`, `error`, `warn`, `info`, `debug` or
+`trace` to change it. `-v/--verbose` selects `debug` and `-q/--quiet` selects
+`warn`, overriding the environment for that run.
+
 ## Control socket
 
 A running tailrace listens on `$XDG_RUNTIME_DIR/tailrace/ctl.sock` — directory

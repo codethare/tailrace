@@ -395,8 +395,8 @@ pub fn setup_pointer_bindings(state: &mut AppData) {
         }
         for binding in &config.pointer_bindings {
             let Ok(mods) = crate::keybinding::parse_modifiers(&binding.modifiers) else {
-                eprintln!(
-                    "tailrace: invalid modifiers {:?} in pointer binding",
+                crate::warn!(
+                    "invalid modifiers {:?} in pointer binding",
                     binding.modifiers
                 );
                 continue;

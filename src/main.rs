@@ -11,6 +11,7 @@ mod ctl;
 mod indicator;
 mod keybinding;
 mod layout;
+mod log;
 mod output;
 mod overview;
 mod river;
@@ -39,8 +40,13 @@ options:
   -c, --config <path>  read this file instead of searching
                        $XDG_CONFIG_HOME/tailrace/config.toml and ~/.config/tailrace/config.toml
   --check-config       parse the config, report errors and exit
+  -v, --verbose        log at debug level (overrides TAILRACE_LOG)
+  -q, --quiet          log at warning level (overrides TAILRACE_LOG)
   -h, --help           print this help and exit
   -V, --version        print the version and exit
+
+logging: levels are off, error, warn, info (default), debug and trace; set
+TAILRACE_LOG=<level> in the environment.
 
 ctl talks to the running window manager over $XDG_RUNTIME_DIR/tailrace/ctl.sock:
   windows              one line per window, most recently used first
@@ -50,6 +56,9 @@ ctl talks to the running window manager over $XDG_RUNTIME_DIR/tailrace/ctl.sock:
 struct Args {
     config: Option<std::path::PathBuf>,
     check_config: bool,
+    /// Set by `-v`/`-q`; the last one wins. `None` means `TAILRACE_LOG` (or
+    /// `info`) decides.
+    log_filter: Option<log::Filter>,
     /// Words after `ctl`: a client request instead of starting the window
     /// manager.
     ctl: Option<Vec<String>>,
@@ -63,6 +72,7 @@ fn parse_args() -> Result<Option<Args>, String> {
 fn parse_args_from<I: Iterator<Item = String>>(mut args: I) -> Result<Option<Args>, String> {
     let mut config = None;
     let mut check_config = false;
+    let mut log_filter = None;
     let mut ctl = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -79,6 +89,8 @@ fn parse_args_from<I: Iterator<Item = String>>(mut args: I) -> Result<Option<Arg
                 config = Some(std::path::PathBuf::from(path));
             }
             "--check-config" => check_config = true,
+            "-v" | "--verbose" => log_filter = Some(log::Filter::DEBUG),
+            "-q" | "--quiet" => log_filter = Some(log::Filter::WARN),
             "-h" | "--help" => {
                 print!("{USAGE}");
                 return Ok(None);
@@ -93,6 +105,7 @@ fn parse_args_from<I: Iterator<Item = String>>(mut args: I) -> Result<Option<Arg
     Ok(Some(Args {
         config,
         check_config,
+        log_filter,
         ctl,
     }))
 }
@@ -106,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(2);
         }
     };
+    log::init(args.log_filter);
     // `ctl` talks to a running window manager: no Wayland connection, no
     // config.
     if let Some(request) = &args.ctl {
@@ -127,13 +141,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    crate::info!("starting v{}", env!("CARGO_PKG_VERSION"));
     // Loaded before the Wayland connection so `--check-config` works without
     // a compositor. Config errors are reported through `Display` (the toml
     // error names the line), not as a nested io::Error Debug.
     let config = match config::load(args.config.as_deref()) {
         Ok(config) => config,
         Err(e) if args.check_config => {
-            eprintln!("tailrace: {e}");
+            crate::error!("{e}");
             std::process::exit(1);
         }
         Err(e) => return Err(e.into()),
@@ -200,7 +215,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if state.river_layer_shell.is_none() {
         // Optional (rill-ed behaves the same): without it layer-shell focus is
         // not tracked, so exclusive keyboard focus from a bar is not honored.
-        eprintln!("tailrace: river_layer_shell_v1 missing, layer-shell focus tracking disabled");
+        crate::warn!("river_layer_shell_v1 missing, layer-shell focus tracking disabled");
     }
 
     // Listen before the loop: a menu started by `spawn_at_startup` must already
@@ -210,19 +225,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(listener) => Some(listener),
             Err(e) => {
                 // Not fatal: the window manager still works without a menu.
-                eprintln!("tailrace: cannot open the control socket: {e}");
+                crate::warn!("cannot open the control socket: {e}");
                 None
             }
         },
         None => {
-            eprintln!("tailrace: XDG_RUNTIME_DIR is not set, control socket disabled");
+            crate::warn!("XDG_RUNTIME_DIR is not set, control socket disabled");
             None
         }
     };
 
     for command in state.wm.config.spawn_at_startup.clone() {
         if let Err(e) = spawn::spawn_detached(&command) {
-            eprintln!("tailrace: cannot run spawn_at_startup {command:?}: {e}");
+            crate::error!("cannot run spawn_at_startup {command:?}: {e}");
         }
     }
 
@@ -313,6 +328,31 @@ mod tests {
     fn help_and_version_exit_early() {
         assert!(args(&["--help"]).unwrap().is_none());
         assert!(args(&["-V"]).unwrap().is_none());
+    }
+
+    #[test]
+    fn log_level_flags_are_parsed() {
+        assert_eq!(args(&[]).unwrap().unwrap().log_filter, None);
+        assert_eq!(
+            args(&["-v"]).unwrap().unwrap().log_filter,
+            Some(crate::log::Filter::DEBUG)
+        );
+        assert_eq!(
+            args(&["--verbose"]).unwrap().unwrap().log_filter,
+            Some(crate::log::Filter::DEBUG)
+        );
+        assert_eq!(
+            args(&["-q"]).unwrap().unwrap().log_filter,
+            Some(crate::log::Filter::WARN)
+        );
+        assert_eq!(
+            args(&["--quiet"]).unwrap().unwrap().log_filter,
+            Some(crate::log::Filter::WARN)
+        );
+        assert_eq!(
+            args(&["-v", "-q"]).unwrap().unwrap().log_filter,
+            Some(crate::log::Filter::WARN)
+        );
     }
 
     #[test]
