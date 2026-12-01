@@ -49,18 +49,18 @@ fn every_seat_gets_its_own_bindings() {
     let (mut s, sv, primary, transient) = two_seats();
     assert_eq!(s.state.seats.len(), 2);
 
-    for seat in 0..2 {
+    for (seat, state) in s.state.seats.iter().enumerate() {
         assert!(
-            s.state.seats[seat].xkb_bindings.len() > 50,
+            state.xkb_bindings.len() > 50,
             "seat {seat} has no keybindings"
         );
-        assert_eq!(s.state.seats[seat].pointer_bindings.len(), 2);
+        assert_eq!(state.pointer_bindings.len(), 2);
         assert!(
-            s.state.seats[seat].wl_seat.is_some(),
+            state.wl_seat.is_some(),
             "seat {seat} did not bind its wl_seat"
         );
         assert!(
-            s.state.seats[seat].layer_shell_seat.is_some(),
+            state.layer_shell_seat.is_some(),
             "seat {seat} has no layer-shell seat"
         );
     }
