@@ -1,0 +1,53 @@
+# tailrace
+
+tailrace is a river window manager that arranges tiled windows in a horizontal scrolling strip per workspace, with floating windows outside the strip.
+
+## Layout
+
+**Column**:
+One slot in a workspace's scrolling strip; the unit the strip scrolls and that a **Proportion** sizes.
+_Avoid_: Stack, tile
+
+**Slot**:
+The area the layout assigns to one **Column** in the strip.
+_Avoid_: Cell, frame
+
+**Proportion**:
+A tiled window's requested fraction of the strip's available width; 1.0 fills the width available to a **Column**.
+_Avoid_: Width, ratio, size
+
+**Fixed preset**:
+A **Column** width requested in pixels instead of as a **Proportion**; the layout caps it at the widest **Column**.
+_Avoid_: Absolute width
+
+**Layout anchor**:
+A one-pass position for the focused **Column** that makes a **Window move** visible; it is not a persistent scroll offset.
+_Avoid_: Scrolling cursor, placement rect
+
+**Window move**:
+Swapping the focused window with its adjacent window along the strip; focus follows and the strip re-anchors so the move is visible.
+_Avoid_: Shift, reorder
+
+## Window states
+
+**Maximized column**:
+A **Column** shown at the full available strip width while retaining its underlying **Proportion** for restoration.
+_Avoid_: Maximized, full width
+
+**Maximized to edges**:
+A window made to cover the workspace's usable area without changing its **Column**'s width, so its neighbours do not move.
+_Avoid_: Maximized, fullscreen
+
+**Fullscreen**:
+A window handed to the compositor to fill its output, independent of its **Column** and **Proportion**.
+_Avoid_: Maximized
+
+**Floating window**:
+A window outside the strip with its own position and size; it takes no space in the strip.
+_Avoid_: Floating tile
+
+## Configuration
+
+**Window rule**:
+A configuration entry matched against a window when it is first mapped; it can set its **Floating window** state, workspace, output, width, **Maximized column** state, or **Fullscreen** state.
+_Avoid_: Matcher

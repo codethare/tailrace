@@ -171,6 +171,9 @@ pub struct Workspace {
     /// `on_overflow_center` and cleared when the focus moves, so an unrelated
     /// pass cannot scroll the window back out of the middle.
     pub center_latch: bool,
+    /// One-pass strip position for the focused window after a window move.
+    /// Set by the move action and taken by `layout::update`; None otherwise.
+    pub layout_anchor: Option<i32>,
 }
 
 impl Workspace {
@@ -182,6 +185,7 @@ impl Workspace {
             last_focused_window: None,
             on_overflow_center: false,
             center_latch: false,
+            layout_anchor: None,
         }
     }
 

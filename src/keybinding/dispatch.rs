@@ -189,11 +189,16 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                 } else {
                     let gap = config.horizontal_gap;
                     let base_width = (non_exclusive.width - gap) as f32;
-                    let width_with_gap = (base_width * (window.geom.proportion + increment)) as i32;
+                    // Upper bound is saturation at full width. The lower
+                    // bound remains the minimum-width guard below: storing a
+                    // zero/invisible proportion would be worse than refusing
+                    // the action.
+                    let next = (window.geom.proportion + increment).clamp(0.0, 1.0);
+                    let width_with_gap = (base_width * next) as i32;
                     if width_with_gap - gap < 2 * config.border.width as i32 {
                         return;
                     }
-                    window.geom.proportion += increment;
+                    window.geom.proportion = next;
                 }
             }
         }
@@ -211,8 +216,8 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                         min_size,
                         output_rect.x + output_rect.width - window.geom.floating.x,
                     );
-                } else {
-                    window.geom.proportion = *proportion;
+                } else if proportion.is_finite() {
+                    window.geom.proportion = proportion.clamp(0.0, 1.0);
                 }
             }
         }
@@ -350,6 +355,21 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             }
             let Some(target) = move_target(window_idx, workspace.window_list.len(), right) else {
                 return;
+            };
+            // Re-anchor the layout pass on the column the moved window should
+            // land in. Without this the focused window stays at its old x and
+            // the move can be invisible. Floating windows do not take part in
+            // the strip, so they have no anchor.
+            let moving = &workspace.window_list[window_idx].geom;
+            let target_geom = &workspace.window_list[target].geom;
+            workspace.layout_anchor = if !moving.is_floating && !target_geom.is_floating {
+                Some(if right {
+                    target_geom.current.x + target_geom.current.width - moving.current.width
+                } else {
+                    target_geom.current.x
+                })
+            } else {
+                None
             };
             workspace.window_list.swap(window_idx, target);
             workspace.focused_window_idx = Some(target);
@@ -752,8 +772,12 @@ fn cycle_preset_width(state: &mut crate::app::AppData, output_idx: usize, forwar
         return;
     }
     let px = |width: &ColumnWidth| match *width {
-        ColumnWidth::Proportion(proportion) => (base_width * proportion) as i32,
-        ColumnWidth::Fixed(px) => px,
+        ColumnWidth::Proportion(proportion) => (base_width * proportion.clamp(0.0, 1.0)) as i32,
+        // A fixed width wider than the output behaves as the widest column,
+        // both for what is stored and for finding the current preset. Without
+        // capping here, cycling would select the same oversized preset again
+        // because its raw pixel width never equals the stored proportion.
+        ColumnWidth::Fixed(px) => px.min(base_width as i32),
     };
     let Some(current) = state
         .wm
@@ -777,7 +801,7 @@ fn cycle_preset_width(state: &mut crate::app::AppData, output_idx: usize, forwar
             .find(|p| px(p) < current)
             .unwrap_or(&presets[presets.len() - 1]),
     };
-    let proportion = px(&target) as f32 / base_width;
+    let proportion = (px(&target) as f32 / base_width).clamp(0.0, 1.0);
     if let Some(window) = state.wm.focused_window_mut() {
         window.geom.proportion = proportion;
     }

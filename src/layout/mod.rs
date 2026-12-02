@@ -21,8 +21,15 @@ use migrate::{
 
 use crate::app::SeatState;
 use crate::river::wayland_client::Proxy;
-use crate::types::{Window, WindowGeom};
+use crate::types::{Window, WindowGeom, Workspace};
 use crate::wm::WindowManager;
+
+/// Forget one-shot window-move anchors when a pass cannot use them.
+fn clear_layout_anchors(workspaces: &mut [Workspace]) {
+    for workspace in workspaces {
+        workspace.layout_anchor = None;
+    }
+}
 
 /// Recompute layout targets for every output/workspace. Pure state
 /// computation; no protocol requests.
@@ -30,6 +37,11 @@ pub fn update(wm: &mut WindowManager) {
     // Virtual overview: enter() already assigned grid finishes; skip the
     // regular per-workspace layouts so they can't clobber them.
     if wm.overview_state.is_some() {
+        // Overview installs its own grid finishes; a move anchor from before
+        // the overview must not survive into the next strip layout.
+        for output in &mut wm.outputs {
+            clear_layout_anchors(&mut output.workspace_list);
+        }
         return;
     }
 
@@ -43,6 +55,7 @@ pub fn update(wm: &mut WindowManager) {
         // arrives. Laying out on a 0x0 output produces bad geometry
         // (rill-ed: "fix panic on HDMI disconnect").
         if output.rectangle.width <= 0 || output.rectangle.height <= 0 {
+            clear_layout_anchors(&mut output.workspace_list);
             continue;
         }
         for (workspace_idx, workspace) in output.workspace_list.iter_mut().enumerate() {
@@ -89,9 +102,11 @@ pub fn update(wm: &mut WindowManager) {
                 // A latch belongs to the window that asked for it.
                 workspace.center_latch = false;
             }
+            let layout_anchor = workspace.layout_anchor.take();
             scroller::apply(
                 &mut geoms,
                 workspace.focused_window_idx,
+                layout_anchor,
                 scroller::CenterState {
                     on_overflow: workspace.on_overflow_center,
                     latch: workspace.center_latch,

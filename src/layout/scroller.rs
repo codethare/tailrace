@@ -23,6 +23,7 @@ pub struct CenterState {
 pub fn apply(
     windows: &mut [WindowGeom],
     focused_window_idx: Option<usize>,
+    anchor: Option<i32>,
     center: CenterState,
     output_rect: Rectangle,
     non_exclusive: Rectangle,
@@ -77,6 +78,7 @@ pub fn apply(
             config,
             y_offset,
             should_center,
+            anchor,
         );
         windows[focused_window_idx].finish = Some(rectangle);
 
@@ -231,7 +233,15 @@ fn width_with_gap(window: &WindowGeom, non_exclusive: Rectangle, config: &Config
     let gap = config.horizontal_gap;
     let borders = 2 * config.border.width as i32;
     let base_width = (non_exclusive.width - gap) as f32;
-    let width_with_gap = (base_width * window.proportion) as i32;
+    // Safety net for state written without going through config validation
+    // (or a future action that forgets to clamp): a tiled column never
+    // occupies more than the full strip width.
+    let proportion = if window.proportion.is_finite() {
+        window.proportion.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let width_with_gap = (base_width * proportion) as i32;
 
     let content = width_with_gap - gap - borders;
     let clamped = if content < window.bounds.min_width {
@@ -251,13 +261,14 @@ fn focused_window_layout(
     config: &Config,
     y_offset: i32,
     should_center: bool,
+    anchor: Option<i32>,
 ) -> Rectangle {
     let width_with_gap = width_with_gap(window, non_exclusive, config);
 
     let mut rectangle = Rectangle {
         width: width_with_gap - config.horizontal_gap,
         height: non_exclusive.height - 2 * config.vertical_gap,
-        x: window.current.x,
+        x: anchor.unwrap_or(window.current.x),
         y: non_exclusive.y + config.vertical_gap + y_offset,
     };
 
@@ -360,6 +371,7 @@ mod tests {
         super::apply(
             windows,
             focused,
+            None,
             CenterState::default(),
             OUTPUT,
             NON_EXCLUSIVE,
@@ -455,6 +467,29 @@ mod tests {
         }
     }
 
+    /// A proportion above 1.0 (a bad rule or a programmatic write that bypassed
+    /// validation) must not make the slot wider than the output. The consumer
+    /// clamps as a safety net.
+    #[test]
+    fn a_proportion_above_one_is_clamped_to_the_output_width() {
+        let config = Config::default();
+        let mut windows = vec![tiled(2.0)];
+
+        apply(&mut windows, Some(0), &config);
+
+        let finish = windows[0].finish.expect("finish computed");
+        assert_eq!(
+            finish.width,
+            NON_EXCLUSIVE.width - 2 * config.horizontal_gap,
+            "the slot must leave one gap on each side"
+        );
+        assert!(finish.x >= NON_EXCLUSIVE.x + config.horizontal_gap);
+        assert!(
+            finish.x + finish.width + config.horizontal_gap
+                <= NON_EXCLUSIVE.x + NON_EXCLUSIVE.width
+        );
+    }
+
     #[test]
     fn new_tiled_window_snaps_in_from_offscreen_right_edge() {
         let config = Config::default();
@@ -501,6 +536,7 @@ mod tests {
         };
         super::apply(
             &mut windows,
+            None,
             None,
             CenterState::default(),
             small,
@@ -679,6 +715,7 @@ mod tests {
         super::apply(
             &mut windows,
             Some(0),
+            None,
             CenterState {
                 on_overflow: false,
                 latch: true,

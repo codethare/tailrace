@@ -128,10 +128,10 @@ the error is printed.
 |---|---|---|
 | `vertical_gap` | `9` | Gap between windows and the output's top/bottom edge |
 | `horizontal_gap` | `9` | Gap between adjacent windows |
-| `default_window_width` | `0.5` | Starting width of a new window, as a proportion of the output |
+| `default_window_width` | `0.5` | Starting width of a new window, as a proportion of the output; must be in `(0, 1]` |
 | `center_focused_window` | `"never"` | Center the focused window: `never`, `always`, `single`, `on_overflow` (when it does not fit next to the window the focus came from) |
 | `always_center_single_column` | `false` | Center a workspace that holds a single window, whatever `center_focused_window` says |
-| `preset_column_widths` | 1/3, 1/2, 2/3 | Widths `switch_preset_column_width` cycles through: `{ proportion = 0.5 }` of the output or `{ fixed = 1280 }` pixels |
+| `preset_column_widths` | 1/3, 1/2, 2/3 | Widths `switch_preset_column_width` cycles through: `{ proportion = 0.5 }` of the output (must be in `(0, 1]`) or `{ fixed = 1280 }` pixels (must be positive; capped at the full column width) |
 | `focus_follows_pointer` | `false` | Keyboard focus follows the mouse pointer (sloppy focus) |
 | `overflow_indicator` | `true` | Show the off-screen strip line after a focus move |
 | `no_csd` | `true` | Disable client side decorations |
@@ -145,9 +145,9 @@ the error is printed.
 Rule fields: `floating`, `open_on_workspace` (1-10 as in
 `focus_workspace_number`, or a `[[workspace]]` name), `open_on_output` (a river
 output name such as `HDMI-A-1`; one that is not attached falls back to the
-focused output), `default_window_width` (a proportion of the output, as at the
-top level) and `min_width` / `max_width` (content pixels, overriding the
-client's own size hint). For each field the first matching rule that sets it
+focused output), `default_window_width` (a proportion of the output in
+`(0, 1]`, as at the top level) and `min_width` / `max_width` (content pixels,
+overriding the client's own size hint). For each field the first matching rule that sets it
 wins; `floating` is an any-match. A value outside 1-10 for a number
 `open_on_workspace`, a workspace name nothing declares, or a `min_width`
 greater than the `max_width` beside it is a parse error.
@@ -166,7 +166,7 @@ floated by hand stays floated.
 | `Super` `w` / `Super` `Shift` `w` | Cycle the focused window's width through `preset_column_widths`, forwards / backwards |
 | `Super` `Shift` `e` | Expand the focused window to the available width |
 | `Super` `Shift` `c` | Center the focused window |
-| `Super` `minus` / `equal` | Decrease / increase window width by 0.1 |
+| `Super` `minus` / `equal` | Decrease / increase window width by 0.1 (saturates at the full column width) |
 | `Super` `BackSpace` | Set window width to 0.5 |
 | `Super` `Ctrl` `minus` / `equal` | Shrink / grow floating window |
 | `Super` `Ctrl` `BackSpace` | Set floating window height to 0.5 |
@@ -195,8 +195,10 @@ floated by hand stays floated.
 
 `spawn` takes an argv list, not a shell command line —
 `{ spawn = ["sh", "-c", "foo | bar"] }` is how you get pipes, variables or
-quoting. `toggle_workspace_floating` (historical name, kept for compatibility
-with rill-ed) toggles the focused *window*'s floating state.
+quoting. Width payloads must be finite: `set_window_width` is a proportion in
+`(0, 1]`, and `adjust_window_width` may be any finite increment (it saturates
+at the full column width). `toggle_workspace_floating` (historical name, kept
+for compatibility with rill-ed) toggles the focused *window*'s floating state.
 
 `toggle_sticky_window` marks the focused window sticky: it follows the focused
 workspace of its output, i3/kwm style. A sticky window keeps the focus when it

@@ -8,7 +8,7 @@ use serde::de::Error as _;
 
 use crate::actions::KeybindingAction;
 use crate::keybinding::{default_keybindings, default_pointer_bindings};
-use crate::types::{Config, WorkspaceTarget};
+use crate::types::{ColumnWidth, Config, WorkspaceTarget};
 
 /// Candidate config paths, in order: `$XDG_CONFIG_HOME/tailrace/config.toml`,
 /// `$HOME/.config/tailrace/config.toml`.
@@ -32,8 +32,34 @@ fn config_paths() -> Vec<PathBuf> {
     paths
 }
 
+/// A tiled width is a fraction of the strip. Zero, negative, above full width
+/// and non-finite values cannot produce sensible geometry; reject them at the
+/// source instead of clamping silently.
+fn validate_tiled_width(field: &str, value: f32) -> Result<(), toml::de::Error> {
+    if !value.is_finite() || value <= 0.0 || value > 1.0 {
+        return Err(toml::de::Error::custom(format!(
+            "{field} = {value} must be finite and in (0, 1]"
+        )));
+    }
+    Ok(())
+}
+
 fn parse(content: &str) -> Result<Config, toml::de::Error> {
     let mut config: Config = toml::from_str(content)?;
+    validate_tiled_width("default_window_width", config.default_window_width)?;
+    for (idx, preset) in config.preset_column_widths.iter().enumerate() {
+        match *preset {
+            ColumnWidth::Proportion(proportion) => {
+                validate_tiled_width(&format!("preset_column_widths[{idx}]"), proportion)?;
+            }
+            ColumnWidth::Fixed(px) if px <= 0 => {
+                return Err(toml::de::Error::custom(format!(
+                    "preset_column_widths[{idx}] = {px} must be greater than zero"
+                )));
+            }
+            ColumnWidth::Fixed(_) => {}
+        }
+    }
     // Workspace numbers are 1-10 everywhere in the config
     // (`focus_workspace_number`), so a rule outside that range is a typo, not a
     // request to fall back to the focused workspace.
@@ -44,6 +70,9 @@ fn parse(content: &str) -> Result<Config, toml::de::Error> {
             return Err(toml::de::Error::custom(format!(
                 "window_rules[{idx}].open_on_workspace = {number} is out of range (1-10)"
             )));
+        }
+        if let Some(width) = rule.default_window_width {
+            validate_tiled_width(&format!("window_rules[{idx}].default_window_width"), width)?;
         }
         // A minimum wider than the maximum cannot be honoured: the layout lets
         // the minimum win, so the maximum would be silently ignored.
@@ -85,6 +114,17 @@ fn parse(content: &str) -> Result<Config, toml::de::Error> {
         }
     }
     for (idx, binding) in config.keybindings.iter().enumerate() {
+        match &binding.action {
+            KeybindingAction::SetWindowWidth(proportion) => {
+                validate_tiled_width(&format!("keybindings[{idx}].action"), *proportion)?;
+            }
+            KeybindingAction::AdjustWindowWidth(increment) if !increment.is_finite() => {
+                return Err(toml::de::Error::custom(format!(
+                    "keybindings[{idx}].action.adjust_window_width = {increment} must be finite"
+                )));
+            }
+            _ => {}
+        }
         let name = match &binding.action {
             KeybindingAction::FocusWorkspaceName(name)
             | KeybindingAction::MoveWindowToWorkspaceName(name) => name,
@@ -279,6 +319,70 @@ mod tests {
         // Either bound on its own is fine.
         assert!(parse("[[window_rules]]\napp_id = \"x\"\nmin_width = 900\n").is_ok());
         assert!(parse("[[window_rules]]\napp_id = \"x\"\nmax_width = 300\n").is_ok());
+    }
+
+    /// A tiled width is a fraction of the strip, so zero, negative, above
+    /// full width and non-finite values have no sensible geometry.
+    #[test]
+    fn tiled_widths_must_be_finite_and_within_one() {
+        for value in ["0.0", "-0.1", "1.1", "nan", "inf", "-inf"] {
+            assert!(
+                parse(&format!("default_window_width = {value}")).is_err(),
+                "top-level default_window_width = {value}"
+            );
+            assert!(
+                parse(&format!(
+                    "[[window_rules]]\napp_id = \"x\"\ndefault_window_width = {value}\n"
+                ))
+                .is_err(),
+                "rule default_window_width = {value}"
+            );
+            assert!(
+                parse(&format!(
+                    "preset_column_widths = [{{ proportion = {value} }}]"
+                ))
+                .is_err(),
+                "preset proportion = {value}"
+            );
+        }
+        assert!(parse("default_window_width = 1.0").is_ok());
+        assert!(parse("default_window_width = 0.001").is_ok());
+
+        for action in [
+            "{ set_window_width = 0.0 }",
+            "{ set_window_width = 1.1 }",
+            "{ set_window_width = nan }",
+            "{ adjust_window_width = nan }",
+            "{ adjust_window_width = inf }",
+        ] {
+            let binding =
+                format!("[[keybindings]]\nkey = \"x\"\nmodifiers = []\naction = {action}\n");
+            assert!(parse(&binding).is_err(), "action = {action}");
+        }
+        assert!(
+            parse(
+                "[[keybindings]]\nkey = \"x\"\nmodifiers = []\naction = { set_window_width = 1.0 }\n"
+            )
+            .is_ok()
+        );
+        assert!(
+            parse(
+                "[[keybindings]]\nkey = \"x\"\nmodifiers = []\naction = { adjust_window_width = 2.0 }\n"
+            )
+            .is_ok(),
+            "an increment may exceed one; the action saturates"
+        );
+    }
+
+    /// Fixed presets are pixels, so any positive width is valid; zero and
+    /// negative widths are not. Proportions are validated with the other
+    /// tiled widths above.
+    #[test]
+    fn fixed_presets_must_be_positive() {
+        assert!(parse("preset_column_widths = [{ fixed = 1280 }]").is_ok());
+        assert!(parse("preset_column_widths = [{ fixed = 1 }]").is_ok());
+        assert!(parse("preset_column_widths = [{ fixed = 0 }]").is_err());
+        assert!(parse("preset_column_widths = [{ fixed = -1 }]").is_err());
     }
 
     /// The shipped example must parse against the schema and must not change

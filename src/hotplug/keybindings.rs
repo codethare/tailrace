@@ -224,6 +224,127 @@ fn toggle_maximize_column_switches_proportion() {
     );
 }
 
+/// Four 0.5 columns on one output: positions settle to `[-1900, -945, 10,
+/// 965]` with the focus on the rightmost window.
+fn four_windows() -> (Session, MiniServer) {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    for _ in 0..4 {
+        s.add_window(&mut sv);
+        s.manage(&mut sv);
+    }
+    (s, sv)
+}
+
+fn window_x(s: &Session, idx: usize) -> i32 {
+    s.state.wm.outputs[0].workspace_list[0].window_list[idx]
+        .geom
+        .current
+        .x
+}
+
+/// Regression: moving the rightmost window left used to swap the list without
+/// re-anchoring the strip, so the moved window stayed at its old (right) x
+/// instead of taking the target column's x.
+#[test]
+fn moving_a_window_left_lands_it_on_the_adjacent_column() {
+    let (mut s, mut sv) = four_windows();
+    let ws = &s.state.wm.outputs[0].workspace_list[0];
+    assert_eq!(ws.focused_window_idx, Some(3), "focus starts on the right");
+    let target_x = window_x(&s, 2);
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::MoveWindowLeft);
+    s.manage(&mut sv);
+
+    let ws = &s.state.wm.outputs[0].workspace_list[0];
+    assert_eq!(
+        ws.focused_window_idx,
+        Some(2),
+        "focus follows the moved window"
+    );
+    assert_eq!(
+        window_x(&s, 2),
+        target_x,
+        "the moved window must take the target column's place"
+    );
+    assert!(
+        s.state.wm.outputs[0].workspace_list[0]
+            .layout_anchor
+            .is_none(),
+        "the layout pass consumes the one-shot anchor"
+    );
+}
+
+/// Regression, mirrored: moving the leftmost window right used to leave it at
+/// its old x instead of taking the next column's x. The focus is first walked
+/// to the left edge so the strip is clamped there and `snap_to_edge` cannot
+/// hide the missing anchor by shifting the whole strip.
+#[test]
+fn moving_a_window_right_lands_it_on_the_adjacent_column() {
+    let (mut s, mut sv) = four_windows();
+    for _ in 0..3 {
+        crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWindowLeft);
+        s.manage(&mut sv);
+    }
+    assert_eq!(
+        s.state.wm.outputs[0].workspace_list[0].focused_window_idx,
+        Some(0)
+    );
+    let target_x = window_x(&s, 1);
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::MoveWindowRight);
+    s.manage(&mut sv);
+
+    let ws = &s.state.wm.outputs[0].workspace_list[0];
+    assert_eq!(
+        ws.focused_window_idx,
+        Some(1),
+        "focus follows the moved window"
+    );
+    assert_eq!(
+        window_x(&s, 1),
+        target_x,
+        "the moved window must take the target column's place"
+    );
+    assert!(
+        s.state.wm.outputs[0].workspace_list[0]
+            .layout_anchor
+            .is_none(),
+        "the layout pass consumes the one-shot anchor"
+    );
+}
+
+/// The anchor is one-shot. If a layout pass cannot use it (overview owns the
+/// geometry, or the output has not received dimensions yet), it must still be
+/// cleared so a later strip layout does not jump to a stale position.
+#[test]
+fn a_stale_layout_anchor_is_cleared_by_overview_and_zero_sized_outputs() {
+    let (mut s, _sv) = four_windows();
+    s.state.wm.outputs[0].workspace_list[0].layout_anchor = Some(123);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::EnterOverview);
+    assert!(s.state.wm.overview_state.is_some(), "overview entered");
+    assert!(
+        s.state.wm.outputs[0].workspace_list[0]
+            .layout_anchor
+            .is_none(),
+        "overview must clear the anchor"
+    );
+
+    let (mut s, _sv) = four_windows();
+    s.state.wm.outputs[0].workspace_list[0].layout_anchor = Some(123);
+    s.state.wm.outputs[0].rectangle.width = 0;
+    crate::layout::update(&mut s.state.wm);
+    assert!(
+        s.state.wm.outputs[0].workspace_list[0]
+            .layout_anchor
+            .is_none(),
+        "a zero-sized output must clear the anchor"
+    );
+}
+
 #[test]
 fn window_width_actions_change_the_proportion() {
     let (mut s, mut sv) = scene();
@@ -240,6 +361,51 @@ fn window_width_actions_change_the_proportion() {
             .geom
             .proportion,
         0.5
+    );
+
+    // Adjust saturates at the full column width instead of overflowing the
+    // output; a programmatic Set is clamped for the same reason (the config
+    // parser rejects it, but actions can be dispatched without a config).
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::AdjustWindowWidth(1.0));
+    assert_eq!(focused_window(&s).geom.proportion, 1.0);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::AdjustWindowWidth(0.1));
+    assert_eq!(focused_window(&s).geom.proportion, 1.0);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::SetWindowWidth(2.0));
+    assert_eq!(focused_window(&s).geom.proportion, 1.0);
+
+    // The lower bound is the minimum-width guard, not a zero proportion:
+    // refusing an invisible column is better than storing one.
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::SetWindowWidth(0.1));
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::AdjustWindowWidth(-1.0));
+    assert_eq!(focused_window(&s).geom.proportion, 0.1);
+}
+
+/// A `fixed` preset wider than the output is capped at the widest column
+/// instead of letting the slot overflow.
+#[test]
+fn a_fixed_preset_is_capped_at_the_output_width() {
+    let (mut s, mut sv) = two_windows();
+    s.config_mut().preset_column_widths = vec![
+        crate::types::ColumnWidth::Fixed(4000),
+        crate::types::ColumnWidth::Proportion(0.5),
+    ];
+
+    dispatch(&mut s, &mut sv, KeybindingAction::SwitchPresetColumnWidth);
+
+    let geom = &focused_window(&s).geom;
+    assert_eq!(geom.proportion, 1.0);
+    assert_eq!(
+        geom.current.width,
+        1920 - 2 * s.state.wm.config.horizontal_gap
+    );
+
+    // The oversized fixed preset compares as the capped width, so the next
+    // cycle reaches the preset after it instead of sticking on the same one.
+    dispatch(&mut s, &mut sv, KeybindingAction::SwitchPresetColumnWidth);
+    let proportion = focused_window(&s).geom.proportion;
+    assert!(
+        (proportion - 0.5).abs() < 0.01,
+        "the next cycle reaches the 1/2 preset, got {proportion}"
     );
 }
 
