@@ -24,6 +24,7 @@ mod wm;
 #[cfg(test)]
 mod hotplug;
 
+use wayland_client::backend::WaylandError;
 use wayland_client::{Connection, QueueHandle};
 
 use crate::app::AppData;
@@ -108,6 +109,17 @@ fn parse_args_from<I: Iterator<Item = String>>(mut args: I) -> Result<Option<Arg
         log_filter,
         ctl,
     }))
+}
+
+/// Flush queued requests. `WouldBlock` is normal backpressure, not a lost
+/// compositor: the caller must wait for POLLOUT and retry. Returning `true`
+/// here means the socket is full.
+fn flush_is_blocked(conn: &Connection) -> Result<bool, WaylandError> {
+    match conn.flush() {
+        Ok(()) => Ok(false),
+        Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -251,7 +263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         // Commit anything we queued (requests, redraws), then wait.
         event_queue.dispatch_pending(&mut state)?;
-        conn.flush()?;
+        let flush_blocked = flush_is_blocked(&conn)?;
         if state.wm.should_exit_loop {
             break;
         }
@@ -262,7 +274,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     use std::os::fd::{AsFd, AsRawFd};
                     event_queue.as_fd().as_raw_fd()
                 },
-                events: libc::POLLIN,
+                // A full socket is transient: wait for POLLOUT and flush
+                // again instead of treating the compositor as gone. Focus
+                // moves that create the overflow card queue a burst of
+                // requests and can fill the socket.
+                events: if flush_blocked {
+                    libc::POLLIN | libc::POLLOUT
+                } else {
+                    libc::POLLIN
+                },
                 revents: 0,
             },
             libc::pollfd {
@@ -290,12 +310,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
                 return Err("the compositor connection was closed".into());
             }
-            // The compositor has data: read it into the queue, then deliver it.
-            let Some(guard) = conn.prepare_read() else {
-                return Err("the compositor connection is already being read".into());
-            };
-            guard.read()?;
-            event_queue.dispatch_pending(&mut state)?;
+            if fds[0].revents & libc::POLLOUT != 0 {
+                flush_is_blocked(&conn)?;
+            }
+            if fds[0].revents & libc::POLLIN != 0 {
+                // The compositor has data: read it into the queue, then deliver it.
+                let Some(guard) = conn.prepare_read() else {
+                    return Err("the compositor connection is already being read".into());
+                };
+                match guard.read() {
+                    Ok(_) => {
+                        event_queue.dispatch_pending(&mut state)?;
+                    }
+                    // Poll can wake between another read and prepare_read; the
+                    // guard cancels the read on drop.
+                    Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
         if fds[1].revents != 0
             && let Some(listener) = &listener
@@ -313,6 +345,46 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Option<Args>, String> {
         parse_args_from(list.iter().map(|s| s.to_string()))
+    }
+
+    /// A full compositor socket is backpressure, not a dead connection. The
+    /// helper must report it so the loop can wait for POLLOUT rather than exit.
+    #[test]
+    fn flush_reports_would_block_instead_of_an_error() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use wayland_backend::rs::client::Backend as ClientBackend;
+
+        let (client, _server) = UnixStream::pair().unwrap();
+        let size: libc::c_int = 1024;
+        // SAFETY: `client` is a live socket and `size` is an int of the length
+        // passed; the kernel only reads it.
+        let rc = unsafe {
+            libc::setsockopt(
+                client.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                &size as *const libc::c_int as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(rc, 0, "setsockopt: {}", std::io::Error::last_os_error());
+
+        let conn = Connection::from_backend(ClientBackend::connect(client).unwrap());
+        let queue: wayland_client::EventQueue<AppData> = conn.new_event_queue();
+        let qh = queue.handle();
+        let mut blocked = false;
+        for _ in 0..10_000 {
+            conn.display().get_registry(&qh, ());
+            if flush_is_blocked(&conn).unwrap() {
+                blocked = true;
+                break;
+            }
+        }
+        assert!(
+            blocked,
+            "small send buffer must eventually report WouldBlock"
+        );
     }
 
     #[test]
