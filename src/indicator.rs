@@ -38,7 +38,6 @@ pub const SHOW_FOR: Duration = Duration::from_millis(1500);
 const CARD_HEIGHT: i32 = 16;
 const CARD_PADDING: f32 = 10.0;
 const SIDE_MARGIN: i32 = 8;
-const TOP_MARGIN: i32 = 8;
 const MIN_CARD_WIDTH: i32 = 180;
 const MAX_CARD_WIDTH: i32 = 360;
 /// The workspace is one thin line; the viewport is a separate border around
@@ -224,6 +223,18 @@ fn focus_key(wm: &WindowManager) -> Option<FocusKey> {
     })
 }
 
+/// Top and left layer-surface margins for the card, relative to the output.
+/// The card sits on the output's physical top edge; the horizontal margin
+/// centers it in the usable area so side panels are honoured.
+fn card_margins(output: Rectangle, non_exclusive: Rectangle, plan_width: i32) -> (i32, i32) {
+    // The card is a brief overlay: hug the output's physical top edge instead
+    // of sitting below a bar in the usable area.
+    let top_margin = 0;
+    let left_margin =
+        (non_exclusive.x - output.x).max(0) + (non_exclusive.width - plan_width).max(0) / 2;
+    (top_margin, left_margin)
+}
+
 /// Create the surface if needed, or redraw an already configured one, and
 /// restart the hide timer.
 fn show(state: &mut AppData, plan: Plan) {
@@ -236,11 +247,8 @@ fn show(state: &mut AppData, plan: Plan) {
     };
     let river_output = output.river_output.clone();
     let wl_output = output.wl_output.clone();
-    let top_margin = (output.non_exclusive.y - output.rectangle.y).max(0) + TOP_MARGIN;
-    // Center on the usable area (a top bar is already subtracted above; side
-    // bars shift the left edge) instead of the raw output.
-    let left_margin = (output.non_exclusive.x - output.rectangle.x).max(0)
-        + (output.non_exclusive.width - plan.width as i32).max(0) / 2;
+    let (top_margin, left_margin) =
+        card_margins(output.rectangle, output.non_exclusive, plan.width as i32);
 
     let recreate = state.indicator.surface.as_ref().is_none_or(|surface| {
         surface.river_output != river_output || surface.size != (plan.width, plan.height)
@@ -269,7 +277,9 @@ fn show(state: &mut AppData, plan: Plan) {
         );
         layer_surface.set_anchor(Anchor::Top | Anchor::Left);
         layer_surface.set_size(plan.width, plan.height);
-        layer_surface.set_exclusive_zone(0);
+        // A negative zone keeps a top bar from pushing the card down: it
+        // stretches to the edge it is anchored to.
+        layer_surface.set_exclusive_zone(-1);
         layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer_surface.set_margin(top_margin, 0, 0, left_margin);
         // Initial commit without a buffer: the compositor answers with
@@ -691,6 +701,27 @@ mod tests {
 
     fn viewport() -> Rectangle {
         rect(0, 1000)
+    }
+
+    #[test]
+    fn card_sits_on_the_outputs_top_edge() {
+        let output = Rectangle {
+            x: 100,
+            y: 50,
+            width: 1920,
+            height: 1080,
+        };
+        let non_exclusive = Rectangle {
+            x: 110,
+            y: 90,
+            width: 1900,
+            height: 1040,
+        };
+        assert_eq!(
+            card_margins(output, non_exclusive, 360),
+            (0, 780),
+            "the card is anchored to the physical top edge and centered in the usable area"
+        );
     }
 
     #[test]

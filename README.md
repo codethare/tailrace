@@ -37,8 +37,8 @@ protocol. A port of [rill-ed](https://github.com/codethare/rill-ed) (Zig) with
 * Named workspaces, and moving a workspace to another output
 * Focus follows the mouse pointer (opt-in, sloppy focus)
 * Overflow indicator: when focus moves and the workspace has windows
-  off-screen, a thin line at the top of the output shows the strip and outlines
-  the visible viewport
+  off-screen, a thin line hugging the top edge of the output shows the strip and
+  outlines the visible viewport
 * Session-lock focus save/restore
 
 ## Building
