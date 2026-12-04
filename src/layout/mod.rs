@@ -103,19 +103,19 @@ pub fn update(wm: &mut WindowManager) {
                 workspace.center_latch = false;
             }
             let layout_anchor = workspace.layout_anchor.take();
-            scroller::apply(
-                &mut geoms,
-                workspace.focused_window_idx,
-                layout_anchor,
-                scroller::CenterState {
+            scroller::apply(scroller::ApplyArgs {
+                windows: &mut geoms,
+                focused_window_idx: workspace.focused_window_idx,
+                anchor: layout_anchor,
+                center: scroller::CenterState {
                     on_overflow: workspace.on_overflow_center,
                     latch: workspace.center_latch,
                 },
-                output.rectangle,
-                output.non_exclusive,
-                &config,
+                output_rect: output.rectangle,
+                non_exclusive: output.non_exclusive,
+                config: &config,
                 y_offset,
-            );
+            });
             for (window, geom) in workspace.window_list.iter_mut().zip(geoms) {
                 window.geom = geom;
             }

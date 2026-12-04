@@ -20,16 +20,30 @@ pub struct CenterState {
     pub latch: bool,
 }
 
-pub fn apply(
-    windows: &mut [WindowGeom],
-    focused_window_idx: Option<usize>,
-    anchor: Option<i32>,
-    center: CenterState,
-    output_rect: Rectangle,
-    non_exclusive: Rectangle,
-    config: &Config,
-    y_offset: i32,
-) {
+/// Inputs for one scroller layout pass.
+pub struct ApplyArgs<'a> {
+    pub windows: &'a mut [WindowGeom],
+    pub focused_window_idx: Option<usize>,
+    pub anchor: Option<i32>,
+    pub center: CenterState,
+    pub output_rect: Rectangle,
+    pub non_exclusive: Rectangle,
+    pub config: &'a Config,
+    pub y_offset: i32,
+}
+
+pub fn apply(args: ApplyArgs<'_>) {
+    let ApplyArgs {
+        windows,
+        focused_window_idx,
+        anchor,
+        center,
+        output_rect,
+        non_exclusive,
+        config,
+        y_offset,
+    } = args;
+
     for window in windows.iter_mut() {
         if window.is_floating {
             // A floating window that goes fullscreen still fills the output.
@@ -368,16 +382,16 @@ mod tests {
     };
 
     fn apply(windows: &mut [WindowGeom], focused: Option<usize>, config: &Config) {
-        super::apply(
+        super::apply(ApplyArgs {
             windows,
-            focused,
-            None,
-            CenterState::default(),
-            OUTPUT,
-            NON_EXCLUSIVE,
+            focused_window_idx: focused,
+            anchor: None,
+            center: CenterState::default(),
+            output_rect: OUTPUT,
+            non_exclusive: NON_EXCLUSIVE,
             config,
-            0,
-        );
+            y_offset: 0,
+        });
     }
 
     /// Mirrors the coordinator's snap: settle windows at their finish.
@@ -534,16 +548,16 @@ mod tests {
             width: 1280,
             height: 720,
         };
-        super::apply(
-            &mut windows,
-            None,
-            None,
-            CenterState::default(),
-            small,
-            small,
-            &config,
-            0,
-        );
+        super::apply(ApplyArgs {
+            windows: &mut windows,
+            focused_window_idx: None,
+            anchor: None,
+            center: CenterState::default(),
+            output_rect: small,
+            non_exclusive: small,
+            config: &config,
+            y_offset: 0,
+        });
 
         let finish = windows[0]
             .finish
@@ -712,19 +726,19 @@ mod tests {
         let config = Config::default();
         let mut windows = vec![tiled(0.5), tiled(0.5)];
 
-        super::apply(
-            &mut windows,
-            Some(0),
-            None,
-            CenterState {
+        super::apply(ApplyArgs {
+            windows: &mut windows,
+            focused_window_idx: Some(0),
+            anchor: None,
+            center: CenterState {
                 on_overflow: false,
                 latch: true,
             },
-            OUTPUT,
-            NON_EXCLUSIVE,
-            &config,
-            0,
-        );
+            output_rect: OUTPUT,
+            non_exclusive: NON_EXCLUSIVE,
+            config: &config,
+            y_offset: 0,
+        });
         let finish = windows[0].finish.unwrap();
         assert_eq!(finish.x, (1920 - finish.width) / 2);
 
