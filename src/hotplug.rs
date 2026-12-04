@@ -161,5 +161,6 @@ mod outputs;
 mod overview;
 mod pointer;
 mod rules;
+mod scratchpad;
 mod seats;
 mod windows;

@@ -142,6 +142,9 @@ pub struct Window {
     pub river_window: RiverWindowV1,
     pub river_node: RiverNodeV1,
     pub geom: WindowGeom,
+    /// A managed window outside every strip; it is either in the hidden
+    /// scratchpad queue or shown as a floating window.
+    pub is_scratchpad: bool,
     /// river's stable identifier, unique and never reused. None when the
     /// compositor does not send one (river before v4), which the control socket
     /// reports as `-` and refuses to focus.
@@ -197,6 +200,31 @@ impl Workspace {
     pub fn focused_window_mut(&mut self) -> Option<&mut Window> {
         let idx = self.focused_window_idx?;
         self.window_list.get_mut(idx)
+    }
+
+    /// Remove a window and repair the focused index. The close paths and the
+    /// scratchpad transitions all use this so removing the focused window
+    /// selects the same neighbour everywhere.
+    pub(crate) fn remove_window_at(&mut self, window_idx: usize) -> Option<Window> {
+        if window_idx >= self.window_list.len() {
+            return None;
+        }
+        let focused = self.focused_window_idx;
+        if self.window_list.len() == 1 {
+            self.focused_window_idx = None;
+        } else if let Some(focused) = focused
+            && window_idx <= focused
+            && focused != 0
+        {
+            self.focused_window_idx = Some(focused - 1);
+        }
+        let window = self.window_list.remove(window_idx);
+        if let Some(focused) = self.focused_window_idx
+            && focused >= self.window_list.len()
+        {
+            self.focused_window_idx = Some(self.window_list.len() - 1);
+        }
+        Some(window)
     }
 }
 
@@ -327,6 +355,8 @@ pub struct WindowRule {
     pub app_id: Option<String>,
     pub title: Option<String>,
     pub floating: bool,
+    /// Stash the window at map time instead of opening it in a strip.
+    pub scratchpad: bool,
     /// Workspace to open on.
     pub open_on_workspace: Option<WorkspaceTarget>,
     /// river output name (e.g. "HDMI-A-1") to open on.

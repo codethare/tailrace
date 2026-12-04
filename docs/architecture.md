@@ -116,8 +116,9 @@ backend. Passing tests prove what tailrace *asks for*, not what river does.
   slow client must never stall input. Verbs are a whitelist in
   `ctl::handle_line` — `focus` reuses `keybinding::focus_window_id`, so the
   socket cannot reach `dispatch_action` and therefore cannot spawn anything.
-  MRU order is maintained by `layout::apply_focus_and_borders` alone; the
-  socket and the `cycle_focus_*` actions only read it.
+  MRU order is maintained by the focus pass (`layout::apply_focus_and_borders`)
+  and synchronously by the scratchpad Stash/Show/Retract transitions; the socket
+  and the `cycle_focus_*` actions only read it.
 - **Seats are per seat, not global.** river creates seats at runtime
   (ext-transient-seat-v1: a remote-desktop or VM session), so `AppData.seats`
   holds one `SeatState` per `river_seat_v1` — its bindings, `wl_seat`,

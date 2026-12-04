@@ -32,6 +32,20 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             reload_config(state);
             return;
         }
+        A::StashWindow => {
+            if crate::scratchpad::stash(&mut state.wm) {
+                crate::layout::update(&mut state.wm);
+                state.wm.status = Status::Layout;
+            }
+            return;
+        }
+        A::ToggleScratchpad => {
+            if crate::scratchpad::toggle(&mut state.wm) {
+                crate::layout::update(&mut state.wm);
+                state.wm.status = Status::Layout;
+            }
+            return;
+        }
         A::EnterOverview => {
             crate::overview::enter(state);
             if state.wm.overview_state.is_some() {
@@ -715,6 +729,9 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
 /// when no window carries that identifier. The one entry point the control
 /// socket and the MRU actions share.
 pub fn focus_window_id(state: &mut crate::app::AppData, id: &str) -> bool {
+    if crate::scratchpad::hidden_id_index(&state.wm, id).is_some() {
+        return crate::scratchpad::show_specific(&mut state.wm, id);
+    }
     let Some(window) = state.wm.window_by_id(id).map(|w| w.river_window.clone()) else {
         return false;
     };

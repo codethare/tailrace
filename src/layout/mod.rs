@@ -91,13 +91,22 @@ pub fn update(wm: &mut WindowManager) {
                     .previous_focused_window_idx
                     .and_then(|idx| workspace.window_list.get(idx))
                     .map(|window| window.river_window.clone());
-                workspace.on_overflow_center = scroller::overflows(
-                    &geoms,
-                    workspace.focused_window_idx,
-                    workspace.previous_focused_window_idx,
-                    output.non_exclusive,
-                    &config,
-                );
+                // A shown scratchpad window is a float, not a strip member.
+                // Showing it must not retake the strip's on-overflow decision:
+                // the tiled layout has to stay exactly where it was.
+                let focused_is_scratchpad = workspace
+                    .focused_window_idx
+                    .and_then(|idx| workspace.window_list.get(idx))
+                    .is_some_and(|window| window.is_scratchpad);
+                if !focused_is_scratchpad {
+                    workspace.on_overflow_center = scroller::overflows(
+                        &geoms,
+                        workspace.focused_window_idx,
+                        workspace.previous_focused_window_idx,
+                        output.non_exclusive,
+                        &config,
+                    );
+                }
                 workspace.previous_focused_window_idx = workspace.focused_window_idx;
                 // A latch belongs to the window that asked for it.
                 workspace.center_latch = false;
@@ -154,6 +163,11 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             exit_fullscreen_and_close_closing(wm, output_idx);
             continue;
         }
+
+        // A shown scratchpad window belongs to the global pool, not to this
+        // output's workspaces: retract before migration/detach can treat it as
+        // an ordinary floating window.
+        crate::scratchpad::retract_on_output(wm, output_idx);
 
         // Count surviving (non-removed) outputs to decide migration vs
         // detachment strategy.
@@ -317,6 +331,11 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
         }
         update(wm);
     }
+
+    // Hidden scratchpad windows are not iterated by any workspace layout;
+    // hide them here, inside the manage sequence, so a newly rule-stashed
+    // window cannot flash and a retracted window is re-hidden.
+    crate::scratchpad::hide_hidden(wm);
 
     apply_focus_and_borders(wm, seats);
 

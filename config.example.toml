@@ -60,7 +60,8 @@ unfocused_color = { r = 160, g = 160, b = 160, a = 1.0 }
 # override the size hint the client itself sends). For each of those the first
 # matching rule that sets it wins. Evaluated when a window is first mapped:
 # reloading the config does not re-evaluate rules for windows that are already
-# open.
+# open. `scratchpad = true` stashes the window instead of opening it in a strip;
+# its open_on_workspace/open_on_output fields are then ignored.
 # [[window_rules]]
 # app_id = "footclient"
 # floating = true
@@ -78,6 +79,9 @@ unfocused_color = { r = 160, g = 160, b = 160, a = 1.0 }
 # [[window_rules]]
 # app_id = "signal"
 # open_on_workspace = "chat"
+# [[window_rules]]
+# app_id = "pavucontrol"
+# scratchpad = true
 
 # Keybindings. A present [[keybindings]] section REPLACES the built-in
 # defaults as a whole - it does not merge - so either list every binding you
@@ -105,6 +109,19 @@ unfocused_color = { r = 160, g = 160, b = 160, a = 1.0 }
 # key = "t"
 # modifiers = ["mod4"]
 # action = { spawn = ["alacritty"] }
+#
+# Scratchpad actions have no default binding. Add both if you want the common
+# "stash / toggle" pair:
+#
+# [[keybindings]]
+# key = "backslash"
+# modifiers = ["mod4"]
+# action = "toggle_scratchpad"
+#
+# [[keybindings]]
+# key = "backslash"
+# modifiers = ["mod4", "shift"]
+# action = "stash_window"
 #
 # [[keybindings]]
 # key = "1"

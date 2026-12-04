@@ -22,6 +22,8 @@ protocol. A port of [rill-ed](https://github.com/codethare/rill-ed) (Zig) with
 * 10 workspaces per output
 * Overview mode: grid of all windows across outputs/workspaces, vi-key navigation
 * Most-recently-used window switching (`Alt+Tab`), across outputs and workspaces
+* Global scratchpad: stash a window out of the strip, show one floating on the
+  current workspace, and retract it again
 * Control socket for menus and scripts: `tailrace ctl windows` lists windows
   most recently used first, `tailrace ctl focus <id>` switches to one
 * Live-reloading TOML config
@@ -30,7 +32,7 @@ protocol. A port of [rill-ed](https://github.com/codethare/rill-ed) (Zig) with
   (river's ext-transient-seat-v1) gets its own keybindings and keyboard focus,
   and going away leaves the physical seat working
 * TTY switch resilience — workspaces survive output removal (laptop panel off, lock)
-* Window rules by exact `app_id` / glob `title`: float, open on a given workspace or output, or open at a given width
+* Window rules by exact `app_id` / glob `title`: float, open on a given workspace or output, open at a given width, or stash in the scratchpad
 * Dialogs (windows with a parent) float instead of taking a column
 * A window's own minimum/maximum width is honoured, so a client is never squeezed into a slot it cannot render in
 * Preset column widths, cycled with one key; center, expand and maximize-to-edges on demand
@@ -89,7 +91,8 @@ id <TAB> title <TAB> app_id <TAB> output:workspace <TAB> flags
 ```
 
 `-` stands for an empty field; flags are `focused`, `floating`, `fullscreen`,
-`maximized`, `sticky`, `closing`, comma separated. `id` is river's window
+`maximized`, `sticky`, `closing`, `scratchpad`, comma separated. A hidden
+scratchpad window has `-` for its output/workspace field. `id` is river's window
 identifier: unique and never reused, so a menu that holds an id cannot hit a
 different window once the first one closes. Tabs and newlines inside a title are
 replaced by spaces, so one window is always one line.
@@ -140,17 +143,21 @@ the error is printed.
 | `cursor.theme`, `cursor.size` | | XCursor theme and size (omit for the default cursor) |
 | `spawn_at_startup` | `[]` | Commands spawned detached at startup |
 | `[[workspace]]` | `[]` | Names for workspaces, so bindings and rules can refer to them: `name`, `slot` (1-10), optional `output` |
-| `window_rules` | `[]` | Match by `app_id` and/or glob `title`; matched windows float, open on a workspace or output, or open at a width |
+| `window_rules` | `[]` | Match by `app_id` and/or glob `title`; matched windows float, open on a workspace or output, open at a width, or stash in the scratchpad |
 
-Rule fields: `floating`, `open_on_workspace` (1-10 as in
+Rule fields: `floating`, `scratchpad`, `open_on_workspace` (1-10 as in
 `focus_workspace_number`, or a `[[workspace]]` name), `open_on_output` (a river
 output name such as `HDMI-A-1`; one that is not attached falls back to the
 focused output), `default_window_width` (a proportion of the output in
 `(0, 1]`, as at the top level) and `min_width` / `max_width` (content pixels,
 overriding the client's own size hint). For each field the first matching rule that sets it
-wins; `floating` is an any-match. A value outside 1-10 for a number
+wins; `floating` and `scratchpad` are any-match. A value outside 1-10 for a number
 `open_on_workspace`, a workspace name nothing declares, or a `min_width`
 greater than the `max_width` beside it is a parse error.
+
+`scratchpad = true` stashes a matching window as soon as it maps: it does not
+take a strip column or focus. `open_on_workspace` and `open_on_output` are
+ignored for such a window; Show always uses the focused workspace and output.
 
 Rules are evaluated when a window is first mapped, so `Super+r` does not
 re-evaluate them for already-open windows (matching rill-ed) — a window you
@@ -204,6 +211,32 @@ for compatibility with rill-ed) toggles the focused *window*'s floating state.
 workspace of its output, i3/kwm style. A sticky window keeps the focus when it
 had it before the switch, and never takes the focus from a window already on
 the target workspace. Un-marking leaves it where it is.
+
+### Scratchpad
+
+The scratchpad is one global pool shared by every output and workspace. There
+are no default bindings; add them to `[[keybindings]]`:
+
+```toml
+[[keybindings]]
+key = "backslash"
+modifiers = ["mod4"]
+action = "toggle_scratchpad"
+
+[[keybindings]]
+key = "backslash"
+modifiers = ["mod4", "shift"]
+action = "stash_window"
+```
+
+`stash_window` removes the focused window from its strip and hides it. The
+window is forced to floating; fullscreen and maximized-to-edges are cleared.
+`toggle_scratchpad` shows the next stashed window as a floating window on the
+focused workspace, retracts it when it is already there, or summons it from
+another workspace. Stashed windows are not in MRU, overview, or the overflow
+indicator. `tailrace ctl windows` lists them with a `scratchpad` flag and `-`
+for output/workspace; `tailrace ctl focus <id>` shows a specific stashed
+window.
 
 ### Default pointer bindings
 

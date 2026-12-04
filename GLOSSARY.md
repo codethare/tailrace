@@ -46,8 +46,32 @@ _Avoid_: Maximized
 A window outside the strip with its own position and size; it takes no space in the strip.
 _Avoid_: Floating tile
 
+**Off-screen window**:
+A window still in its **Column** in a strip but outside the visible viewport.
+_Avoid_: Hidden window, scratchpad window
+
+**Scratchpad**:
+The single global collection of **Scratchpad windows**.
+_Avoid_: Scratch workspace, hidden workspace
+
+**Scratchpad window**:
+A managed window outside every strip. It is either hidden in the **Scratchpad**, or shown as a **Floating window** on the focused workspace.
+_Avoid_: Hidden window, scratch window, scratchpad tile
+
+**Stash**:
+Moving a window into the **Scratchpad**, removing it from its strip.
+_Avoid_: Hide, minimize
+
+**Show**:
+Making the next hidden **Scratchpad window** a **Floating window** on the focused workspace and focusing it.
+_Avoid_: Restore, unhide
+
+**Retract**:
+Hiding the shown **Scratchpad window** back into the **Scratchpad** and restoring the previous focus.
+_Avoid_: Hide, minimize
+
 ## Configuration
 
 **Window rule**:
-A configuration entry matched against a window when it is first mapped; it can set its **Floating window** state, workspace, output, width, **Maximized column** state, or **Fullscreen** state.
+A configuration entry matched against a window when it is first mapped; it can set its **Floating window** state, workspace, output, width, width bounds, or **Scratchpad** membership.
 _Avoid_: Matcher

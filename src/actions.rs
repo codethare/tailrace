@@ -71,6 +71,8 @@ pub enum KeybindingAction {
     MoveWindowRightOrToOutputRight,
     ToggleWorkspaceFloating,
     ToggleStickyWindow,
+    StashWindow,
+    ToggleScratchpad,
     FocusWorkspaceAbove,
     FocusWorkspaceBelow,
     FocusWorkspaceOrOutputAbove,

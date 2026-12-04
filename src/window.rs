@@ -126,15 +126,46 @@ pub fn window_event(
         return true;
     }
 
+    // A hidden scratchpad window is not in any workspace, so the workspace
+    // search below cannot see it. Handle its lifecycle and the identity state
+    // that ctl/Show need, while keeping it invisible.
+    if let Some(idx) = crate::scratchpad::hidden_index(&state.wm, river_window) {
+        match event {
+            river_window_v1::Event::Closed => {
+                let window = state.wm.scratchpad.remove(idx);
+                forget_closed_window(state, river_window, window.identifier.as_deref());
+                crate::overview::prune(state);
+            }
+            river_window_v1::Event::Title { title } => {
+                state.wm.scratchpad[idx].title = title;
+            }
+            river_window_v1::Event::AppId { app_id } => {
+                state.wm.scratchpad[idx].app_id = app_id;
+            }
+            river_window_v1::Event::CaptureSessions { count } => {
+                state.wm.scratchpad[idx].geom.capture_sessions = count;
+                if count == 0 {
+                    state.wm.scratchpad[idx].geom.forget_sent();
+                }
+            }
+            // Dimensions, fullscreen and pointer/touch requests do not make a
+            // stashed window visible. Fullscreen is released on Stash and a
+            // later Show always presents it as floating.
+            _ => {}
+        }
+        return false;
+    }
+
     for output_idx in 0..state.wm.outputs.len() {
         for workspace_idx in 0..10 {
-            let Some(focused_idx) = state
+            if state
                 .wm
                 .workspace(output_idx, workspace_idx)
                 .and_then(|ws| ws.focused_window_idx)
-            else {
+                .is_none()
+            {
                 continue;
-            };
+            }
             let Some(win_idx) = state
                 .wm
                 .workspace(output_idx, workspace_idx)
@@ -149,25 +180,10 @@ pub fn window_event(
             match event {
                 river_window_v1::Event::Closed => {
                     let workspace = state.wm.workspace_mut(output_idx, workspace_idx).unwrap();
-                    if workspace.window_list.len() == 1 {
-                        workspace.focused_window_idx = None;
-                    } else if win_idx <= focused_idx && focused_idx != 0 {
-                        workspace.focused_window_idx = Some(focused_idx - 1);
-                    }
-                    let closed_identifier = workspace.window_list[win_idx].identifier.clone();
-                    workspace.window_list.remove(win_idx);
-                    if let Some(id) = closed_identifier {
-                        state.wm.mru_remove(&id);
-                    }
-                    for seat_state in &mut state.seats {
-                        if seat_state.last_focused_window.as_ref() == Some(river_window) {
-                            seat_state.last_focused_window = None;
-                        }
-                    }
-                    if state.wm.lock_focus.as_ref() == Some(river_window) {
-                        state.wm.lock_focus = None;
-                    }
-                    river_window.destroy();
+                    let closed_identifier = workspace
+                        .remove_window_at(win_idx)
+                        .and_then(|window| window.identifier);
+                    forget_closed_window(state, river_window, closed_identifier.as_deref());
                     // Keep the overview grid consistent when a window is
                     // closed while the overview is showing it (may cancel
                     // the overview and refocus the pre-overview workspace).
@@ -288,11 +304,12 @@ pub fn window_event(
     // for a detached window must still be honored, otherwise the proxy ends
     // up in a restored workspace as a dead window.
     if let river_window_v1::Event::Closed = event {
+        let mut closed_identifier = None;
         for detached in state.wm.detached_outputs.values_mut() {
             for workspace in &mut detached.workspace_list {
-                let Some(focused_idx) = workspace.focused_window_idx else {
+                if workspace.focused_window_idx.is_none() {
                     continue;
-                };
+                }
                 let Some(win_idx) = workspace
                     .window_list
                     .iter()
@@ -300,32 +317,49 @@ pub fn window_event(
                 else {
                     continue;
                 };
-
-                if workspace.window_list.len() == 1 {
-                    workspace.focused_window_idx = None;
-                } else if win_idx <= focused_idx && focused_idx != 0 {
-                    workspace.focused_window_idx = Some(focused_idx - 1);
-                }
-                let closed_identifier = workspace.window_list[win_idx].identifier.clone();
-                workspace.window_list.remove(win_idx);
-                if let Some(id) = closed_identifier {
-                    state.wm.mru_remove(&id);
-                }
-                for seat_state in &mut state.seats {
-                    if seat_state.last_focused_window.as_ref() == Some(river_window) {
-                        seat_state.last_focused_window = None;
-                    }
-                }
-                if state.wm.lock_focus.as_ref() == Some(river_window) {
-                    state.wm.lock_focus = None;
-                }
-                river_window.destroy();
-                return false;
+                closed_identifier = Some(
+                    workspace
+                        .remove_window_at(win_idx)
+                        .and_then(|window| window.identifier),
+                );
+                break;
             }
+            if closed_identifier.is_some() {
+                break;
+            }
+        }
+        if let Some(identifier) = closed_identifier {
+            forget_closed_window(state, river_window, identifier.as_deref());
+            return false;
         }
     }
 
     false
+}
+
+/// Forget every reference to a window that just closed. The workspace and
+/// scratchpad close paths share this so MRU, seat caches, lock focus and the
+/// scratchpad prior focus cannot drift apart.
+fn forget_closed_window(
+    state: &mut AppData,
+    river_window: &RiverWindowV1,
+    identifier: Option<&str>,
+) {
+    if let Some(id) = identifier {
+        state.wm.mru_remove(id);
+    }
+    if state.wm.scratchpad_prior_focus.as_ref() == Some(river_window) {
+        state.wm.scratchpad_prior_focus = None;
+    }
+    for seat_state in &mut state.seats {
+        if seat_state.last_focused_window.as_ref() == Some(river_window) {
+            seat_state.last_focused_window = None;
+        }
+    }
+    if state.wm.lock_focus.as_ref() == Some(river_window) {
+        state.wm.lock_focus = None;
+    }
+    river_window.destroy();
 }
 
 enum PendingField {
@@ -368,22 +402,33 @@ fn add_window(
         .iter()
         .filter(|rule| rule.matches(pending.app_id.as_deref(), pending.title.as_deref()))
         .collect();
+    // Scratchpad membership is map-time state. It wins over open_on_workspace
+    // and open_on_output: a hidden window has no home until it is shown.
+    let is_scratchpad = matched.iter().any(|rule| rule.scratchpad);
     // A named workspace also pins its own output, below an explicit
     // `open_on_output` rule.
-    let (name_output, target_slot) = match matched
-        .iter()
-        .find_map(|rule| rule.open_on_workspace.as_ref())
-    {
-        Some(WorkspaceTarget::Number(number)) => (None, Some(number - 1)),
-        Some(WorkspaceTarget::Name(name)) => config
-            .workspace_slot(name)
-            .map_or((None, None), |(output, slot)| (output, Some(slot))),
-        None => (None, None),
+    let (name_output, target_slot) = if is_scratchpad {
+        (None, None)
+    } else {
+        match matched
+            .iter()
+            .find_map(|rule| rule.open_on_workspace.as_ref())
+        {
+            Some(WorkspaceTarget::Number(number)) => (None, Some(number - 1)),
+            Some(WorkspaceTarget::Name(name)) => config
+                .workspace_slot(name)
+                .map_or((None, None), |(output, slot)| (output, Some(slot))),
+            None => (None, None),
+        }
     };
-    let output_name = matched
-        .iter()
-        .find_map(|rule| rule.open_on_output.as_deref())
-        .or(name_output);
+    let output_name = if is_scratchpad {
+        None
+    } else {
+        matched
+            .iter()
+            .find_map(|rule| rule.open_on_output.as_deref())
+            .or(name_output)
+    };
     let output_idx = output_name
         .and_then(|name| {
             wm.outputs
@@ -397,17 +442,10 @@ fn add_window(
         .find_map(|rule| rule.default_window_width)
         .unwrap_or(config.default_window_width);
 
-    let output = &mut wm.outputs[output_idx];
-    let workspace = &mut output.workspace_list[ws_idx];
+    let output = &wm.outputs[output_idx];
 
-    // A new window landing here means the user is actively using this
-    // workspace; clear former_output_name so previously-migrated windows
-    // stay on this output instead of jumping back on reconnection.
-    for w in &mut workspace.window_list {
-        w.geom.former_output_name = None;
-    }
-
-    let is_floating = matched.iter().any(|rule| rule.floating) || pending.has_parent;
+    let is_floating =
+        matched.iter().any(|rule| rule.floating) || pending.has_parent || is_scratchpad;
 
     // New windows start just off the right edge (or at the centered floating
     // rect) so the first manage pass moves them into place.
@@ -441,7 +479,23 @@ fn add_window(
         river_window: pending.river_window,
         river_node,
         geom,
+        is_scratchpad,
     };
+
+    if is_scratchpad {
+        // No workspace slot and no focus: the hidden queue owns it until Show.
+        crate::scratchpad::push_front(&mut wm.scratchpad, window);
+        return;
+    }
+
+    let workspace = &mut wm.outputs[output_idx].workspace_list[ws_idx];
+
+    // A new window landing here means the user is actively using this
+    // workspace; clear former_output_name so previously-migrated windows
+    // stay on this output instead of jumping back on reconnection.
+    for w in &mut workspace.window_list {
+        w.geom.former_output_name = None;
+    }
 
     let window_idx = workspace.focused_window_idx.map_or(0, |idx| idx + 1);
     workspace.window_list.insert(window_idx, window);

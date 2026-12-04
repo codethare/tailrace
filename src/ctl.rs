@@ -159,6 +159,14 @@ fn focus(state: &mut AppData, id: &str) -> String {
     if state.wm.window_by_id(id).is_none() {
         return format!("error: no window with id {id}\n");
     }
+    // A hidden window has no overview entry and `layout::update` is skipped
+    // while the overview is open. Canonical focus for it therefore starts by
+    // leaving the overview, rather than leaving focus on a stale grid slot.
+    if crate::scratchpad::hidden_id_index(&state.wm, id).is_some()
+        && state.wm.overview_state.is_some()
+    {
+        crate::overview::cancel(state);
+    }
     if !crate::keybinding::focus_window_id(state, id) {
         // The window exists but is already focused: not an error.
         return "ok\n".to_string();
@@ -176,7 +184,8 @@ fn focus(state: &mut AppData, id: &str) -> String {
 /// ```
 ///
 /// `-` stands for an empty field. Flags are `focused`, `floating`,
-/// `fullscreen`, `maximized`, `sticky`, `closing`, comma separated.
+/// `fullscreen`, `maximized`, `sticky`, `closing`, `scratchpad`, comma
+/// separated. Hidden scratchpad windows have `-` for output:workspace.
 pub fn snapshot(wm: &WindowManager) -> String {
     let mut out = String::new();
     let mut written: Vec<&str> = Vec::new();
@@ -195,6 +204,9 @@ pub fn snapshot(wm: &WindowManager) -> String {
         };
         written.push(id);
         push_row(&mut out, wm, output_idx, workspace_idx, window_idx);
+    }
+    for window in &wm.scratchpad {
+        push_hidden_row(&mut out, window);
     }
     out
 }
@@ -226,9 +238,6 @@ fn push_row(
     let workspace = &output.workspace_list[workspace_idx];
     let window = &workspace.window_list[window_idx];
 
-    let id = window.identifier.as_deref().unwrap_or("-");
-    let title = window.title.as_deref().unwrap_or("-");
-    let app_id = window.app_id.as_deref().unwrap_or("-");
     let output_name = output
         .name
         .clone()
@@ -257,23 +266,41 @@ fn push_row(
     if window.geom.is_closing {
         flags.push("closing");
     }
+    if window.is_scratchpad {
+        flags.push("scratchpad");
+    }
     let flags = if flags.is_empty() {
         "-".to_string()
     } else {
         flags.join(",")
     };
 
-    // A title may contain tabs or newlines; one line per window must stay true.
-    out.push_str(&sanitize(id));
+    push_window_row(out, window, &workspace_label, &flags);
+}
+
+/// Write one tab-separated row. A title may contain tabs or newlines; one
+/// window must always stay one line.
+fn push_window_row(out: &mut String, window: &crate::types::Window, location: &str, flags: &str) {
+    out.push_str(&sanitize(window.identifier.as_deref().unwrap_or("-")));
     out.push('\t');
-    out.push_str(&sanitize(title));
+    out.push_str(&sanitize(window.title.as_deref().unwrap_or("-")));
     out.push('\t');
-    out.push_str(&sanitize(app_id));
+    out.push_str(&sanitize(window.app_id.as_deref().unwrap_or("-")));
     out.push('\t');
-    out.push_str(&sanitize(&workspace_label));
+    out.push_str(&sanitize(location));
     out.push('\t');
-    out.push_str(&sanitize(&flags));
+    out.push_str(&sanitize(flags));
     out.push('\n');
+}
+
+/// A hidden scratchpad window has no output/workspace and is always flagged.
+fn push_hidden_row(out: &mut String, window: &crate::types::Window) {
+    let flags = if window.geom.is_closing {
+        "scratchpad,closing"
+    } else {
+        "scratchpad"
+    };
+    push_window_row(out, window, "-", flags);
 }
 
 /// Replace control characters so a value cannot break the line format.

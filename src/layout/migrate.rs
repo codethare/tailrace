@@ -68,6 +68,18 @@ pub(super) fn detach_output(wm: &mut WindowManager, removed_idx: usize) {
     let Some(name) = wm.outputs[removed_idx].name.clone() else {
         return; // no name: windows stay in the output for the cleanup pass
     };
+    // Detached windows have no focus home. Remove them from MRU immediately;
+    // otherwise FocusWindowLast/cycle_focus can keep naming a window that is
+    // not in any workspace until some later manage pass.
+    let removed_ids: Vec<String> = wm.outputs[removed_idx]
+        .workspace_list
+        .iter()
+        .flat_map(|workspace| workspace.window_list.iter())
+        .filter_map(|window| window.identifier.clone())
+        .collect();
+    for id in removed_ids {
+        wm.mru_remove(&id);
+    }
     let detached = DetachedOutput {
         workspace_list: std::mem::take(&mut wm.outputs[removed_idx].workspace_list),
         focused_workspace_idx: wm.outputs[removed_idx].focused_workspace_idx,
@@ -75,6 +87,9 @@ pub(super) fn detach_output(wm: &mut WindowManager, removed_idx: usize) {
     if let Some(old) = wm.detached_outputs.insert(name, detached) {
         for workspace in old.workspace_list {
             for window in workspace.window_list {
+                if let Some(id) = window.identifier.as_deref() {
+                    wm.mru_remove(id);
+                }
                 window.river_window.close();
             }
         }

@@ -648,6 +648,19 @@ mod tests {
             NON_EXCLUSIVE,
             &config
         ));
+
+        // An ordinary floating window can still be the focused side of the
+        // pair; scratchpad Show suppresses this check at the layout layer,
+        // not inside the pure width test.
+        let mut windows = vec![tiled(0.6), tiled(0.5)];
+        windows[1].is_floating = true;
+        assert!(overflows(
+            &windows,
+            Some(1),
+            Some(0),
+            NON_EXCLUSIVE,
+            &config
+        ));
     }
 
     #[test]

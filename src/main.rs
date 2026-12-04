@@ -15,6 +15,7 @@ mod log;
 mod output;
 mod overview;
 mod river;
+mod scratchpad;
 mod seat;
 mod spawn;
 mod types;
@@ -51,7 +52,7 @@ TAILRACE_LOG=<level> in the environment.
 
 ctl talks to the running window manager over $XDG_RUNTIME_DIR/tailrace/ctl.sock:
   windows              one line per window, most recently used first
-  focus <id>           focus the window with that id
+  focus <id>           focus the window with that id, or show it from the scratchpad
 ";
 
 struct Args {

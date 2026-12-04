@@ -46,6 +46,12 @@ pub struct WindowManager {
     pub focused_output_idx: Option<usize>,
     pub previous_workspace: Option<OverviewHome>,
     pub pending_windows: Vec<PendingWindow>,
+    /// Hidden scratchpad windows, front first. They are deliberately absent
+    /// from every output/workspace; a shown scratchpad window lives in a
+    /// workspace and carries `Window::is_scratchpad`.
+    pub scratchpad: Vec<Window>,
+    /// Focus before the shown scratchpad window was shown, for Retract.
+    pub scratchpad_prior_focus: Option<RiverWindowV1>,
     /// Workspaces preserved when their output was removed, keyed by output
     /// name; restored when an output with the same name reappears.
     pub detached_outputs: HashMap<String, DetachedOutput>,
@@ -81,6 +87,8 @@ impl WindowManager {
             focused_output_idx: None,
             previous_workspace: None,
             pending_windows: Vec::new(),
+            scratchpad: Vec::new(),
+            scratchpad_prior_focus: None,
             detached_outputs: HashMap::new(),
             overview_state: None,
             status: Status::None,
@@ -213,10 +221,14 @@ impl WindowManager {
     }
 
     pub fn window_by_id(&self, id: &str) -> Option<&Window> {
-        let (output_idx, workspace_idx, window_idx) = self.locate_window_id(id)?;
-        self.outputs[output_idx].workspace_list[workspace_idx]
-            .window_list
-            .get(window_idx)
+        if let Some((output_idx, workspace_idx, window_idx)) = self.locate_window_id(id) {
+            return self.outputs[output_idx].workspace_list[workspace_idx]
+                .window_list
+                .get(window_idx);
+        }
+        self.scratchpad
+            .iter()
+            .find(|window| window.identifier.as_deref() == Some(id))
     }
 
     /// Make `id` the most recently used window. Called for the window a focus
@@ -261,7 +273,10 @@ impl WindowManager {
             let mut moved_focus = None;
             for (workspace_idx, workspace) in output.workspace_list.iter_mut().enumerate() {
                 if workspace_idx == target_idx
-                    || !workspace.window_list.iter().any(|w| w.geom.is_sticky)
+                    || !workspace
+                        .window_list
+                        .iter()
+                        .any(|w| w.geom.is_sticky && !w.is_scratchpad)
                 {
                     continue;
                 }
@@ -271,7 +286,7 @@ impl WindowManager {
                     .into_iter()
                     .enumerate()
                 {
-                    if window.geom.is_sticky {
+                    if window.geom.is_sticky && !window.is_scratchpad {
                         if was_focused == Some(window_idx) {
                             moved_focus = Some(target_list.len());
                         }

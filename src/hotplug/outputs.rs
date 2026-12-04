@@ -549,3 +549,50 @@ fn resume_shows_the_window_that_was_focused() {
         "keyboard focus is on the window that was focused before suspend"
     );
 }
+
+#[test]
+fn detaching_an_output_prunes_its_mru_before_any_extra_manage() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let win = s.add_pending_window(&mut sv);
+    s.send(
+        &mut sv,
+        win.clone(),
+        EVT_WIN_IDENTIFIER,
+        vec![Argument::Str(Some(Box::new(
+            CString::new("detached").unwrap(),
+        )))],
+    );
+    s.map_window(&mut sv, &win);
+    s.manage(&mut sv);
+    assert_eq!(s.state.wm.mru, vec!["detached"]);
+
+    let edp = sv.output_id("eDP-1");
+    s.send(&mut sv, edp, EVT_OUT_REMOVED, vec![]);
+    s.manage(&mut sv); // the removal pass itself; no later manage before reading MRU
+
+    assert!(s.state.wm.outputs.is_empty());
+    assert!(!s.state.wm.detached_outputs.is_empty(), "window preserved");
+    assert!(
+        !s.state.wm.mru.iter().any(|id| id == "detached"),
+        "detached windows must not remain a FocusWindowLast/CycleFocus target"
+    );
+
+    // These actions read MRU directly; they must not revive the detached id.
+    let before = s.state.wm.focused_output_idx;
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::FocusWindowLast,
+    );
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::CycleFocusNext,
+    );
+    assert_eq!(s.state.wm.focused_output_idx, before);
+    assert!(s.state.wm.focused_window().is_none());
+}
