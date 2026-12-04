@@ -16,6 +16,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: Verify OpenSpec task claims
+        run: ./scripts/verify-openspec-tasks.sh
 
   # The declared rust-version is a promise: check it on every push. The
   # highest rust-version among the dependencies is 1.86.

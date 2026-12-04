@@ -1,0 +1,47 @@
+schema: spec-driven
+
+context: |
+  Treat `tasks.md` checkboxes as bookkeeping, not evidence: a behavior-changing
+  task is complete only when its `verify:` command passes on the final tree.
+  A code-review finding blocks apply or archive until the same behavior is
+  re-tested. When behavior differs from rill-ed, state whether that is intentional.
+
+rules:
+  tasks:
+    - "Every behavior-changing task names the test that proves it as `verify: <command>` on the same line; documentation-only tasks use `verify: none`."
+
+operations:
+  archive:
+    guidance:
+      - "Before archive, complete one code-review; archive only when it reports no unresolved Hard or (c) findings."
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
