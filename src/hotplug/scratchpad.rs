@@ -127,6 +127,106 @@ fn toggle_shows_a_floating_window_and_retracts_it() {
 }
 
 #[test]
+fn showing_over_a_tiled_window_requests_show_and_a_visible_rect() {
+    let (mut s, mut sv) = setup();
+    add_titled(&mut s, &mut sv, "tiled");
+    let scratch = add_titled(&mut s, &mut sv, "scratch");
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::StashWindow);
+    sv.clear_request_log();
+
+    toggle(&mut s, &mut sv);
+    assert_eq!(
+        count_requests(&sv, &scratch, REQ_WIN_SHOW),
+        1,
+        "toggle over a tiled window must show the scratchpad: {:?}",
+        sv.requests_for(&scratch)
+    );
+    assert_eq!(
+        count_requests(&sv, &scratch, REQ_WIN_HIDE),
+        0,
+        "the shown scratchpad must not be hidden again: {:?}",
+        sv.requests_for(&scratch)
+    );
+
+    let non_exclusive = s.state.wm.outputs[0].non_exclusive;
+    let current = s.state.wm.outputs[0].workspace_list[0]
+        .window_list
+        .iter()
+        .find(|window| window.is_scratchpad)
+        .expect("toggle must put the scratchpad on the workspace")
+        .geom
+        .current;
+    assert!(
+        current.x >= non_exclusive.x
+            && current.y >= non_exclusive.y
+            && current.x + current.width <= non_exclusive.x + non_exclusive.width
+            && current.y + current.height <= non_exclusive.y + non_exclusive.height,
+        "shown rect {current:?} must be inside {non_exclusive:?}"
+    );
+
+    let proposed: Vec<(i32, i32)> = sv
+        .requests_for(&scratch)
+        .into_iter()
+        .filter(|(_, opcode, _)| *opcode == REQ_WIN_PROPOSE_DIMENSIONS)
+        .map(|(_, _, args)| {
+            let values: Vec<i32> = args
+                .split(',')
+                .map(|value| value.trim_start_matches('i').parse().unwrap())
+                .collect();
+            (values[0], values[1])
+        })
+        .collect();
+    let last = *proposed.last().expect("show must propose dimensions");
+    assert!(
+        last.0 <= non_exclusive.width && last.1 <= non_exclusive.height,
+        "proposed size {last:?} must fit {non_exclusive:?}"
+    );
+}
+
+#[test]
+fn showing_over_a_tiled_neighbor_after_a_separate_stash_cycle() {
+    let (mut s, mut sv) = setup();
+    let _tiled = add_titled(&mut s, &mut sv, "tiled");
+    let scratch = add_titled(&mut s, &mut sv, "scratch");
+    stash(&mut s, &mut sv);
+    sv.clear_request_log();
+
+    toggle(&mut s, &mut sv);
+
+    let requests = sv.requests_for(&scratch);
+
+    let workspace = &s.state.wm.outputs[0].workspace_list[0];
+    let shown = workspace
+        .window_list
+        .iter()
+        .find(|window| window.is_scratchpad);
+    let back_in_workspace = shown.is_some();
+    let is_floating = shown.is_some_and(|window| window.geom.is_floating);
+    let show_count = count_requests(&sv, &scratch, REQ_WIN_SHOW);
+    let show_idx = requests
+        .iter()
+        .position(|(_, opcode, _)| *opcode == REQ_WIN_SHOW);
+    let hide_after_show = show_idx.is_some_and(|idx| {
+        requests[idx + 1..]
+            .iter()
+            .any(|(_, opcode, _)| *opcode == REQ_WIN_HIDE)
+    });
+
+    assert!(
+        back_in_workspace && is_floating,
+        "scratchpad must return to the workspace as a floating window"
+    );
+    assert_eq!(
+        show_count, 1,
+        "the shown scratchpad must receive one show: {requests:?}"
+    );
+    assert!(
+        !hide_after_show,
+        "the shown scratchpad must not be hidden after show: {requests:?}"
+    );
+}
+
+#[test]
 fn repeated_cycles_visit_every_stashed_window() {
     let (mut s, mut sv) = setup();
     add_titled(&mut s, &mut sv, "first");

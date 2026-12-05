@@ -115,6 +115,10 @@ fn reset_scratchpad_window(window: &mut Window) {
     window.geom.is_maximized_to_edges = false;
     window.geom.finish = None;
     window.geom.drag_origin = None;
+    // Stash and Show may run in the same manage cycle (two key presses before
+    // manage_start). The old visibility belongs to the window's previous
+    // role; without clearing it, place_window would skip both hide and show.
+    window.geom.sent_visible = None;
 }
 
 /// Show a window, returning it to the front of the hidden queue if the
