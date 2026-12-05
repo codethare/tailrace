@@ -115,10 +115,12 @@ fn reset_scratchpad_window(window: &mut Window) {
     window.geom.is_maximized_to_edges = false;
     window.geom.finish = None;
     window.geom.drag_origin = None;
-    // Stash and Show may run in the same manage cycle (two key presses before
-    // manage_start). The old visibility belongs to the window's previous
-    // role; without clearing it, place_window would skip both hide and show.
+    // A role change invalidates the request caches. Clearing sent_visible
+    // makes a same-cycle Stash/Show resend visibility; clearing sent_current
+    // keeps skip_if_at_rest from dropping a same-position finish before
+    // place_window can resend show for a stashed floating window.
     window.geom.sent_visible = None;
+    window.geom.sent_current = None;
 }
 
 /// Show a window, returning it to the front of the hidden queue if the

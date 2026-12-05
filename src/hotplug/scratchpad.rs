@@ -227,6 +227,50 @@ fn showing_over_a_tiled_neighbor_after_a_separate_stash_cycle() {
 }
 
 #[test]
+fn showing_a_stashed_float_over_a_tiled_neighbor_resends_visibility() {
+    let (mut s, mut sv) = setup();
+    let _tiled = add_titled(&mut s, &mut sv, "tiled");
+    let scratch = add_titled(&mut s, &mut sv, "scratch");
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleWorkspaceFloating);
+    s.manage(&mut sv);
+    stash(&mut s, &mut sv);
+    sv.clear_request_log();
+
+    toggle(&mut s, &mut sv);
+
+    let requests = sv.requests_for(&scratch);
+    let workspace = &s.state.wm.outputs[0].workspace_list[0];
+    let shown = workspace
+        .window_list
+        .iter()
+        .find(|window| window.is_scratchpad);
+    let back_in_workspace = shown.is_some();
+    let is_floating = shown.is_some_and(|window| window.geom.is_floating);
+    let show_count = count_requests(&sv, &scratch, REQ_WIN_SHOW);
+    let show_idx = requests
+        .iter()
+        .position(|(_, opcode, _)| *opcode == REQ_WIN_SHOW);
+    let hide_after_show = show_idx.is_some_and(|idx| {
+        requests[idx + 1..]
+            .iter()
+            .any(|(_, opcode, _)| *opcode == REQ_WIN_HIDE)
+    });
+
+    assert!(
+        back_in_workspace && is_floating,
+        "scratchpad must return to the workspace as a floating window"
+    );
+    assert_eq!(
+        show_count, 1,
+        "the shown scratchpad must receive one show: {requests:?}"
+    );
+    assert!(
+        !hide_after_show,
+        "the shown scratchpad must not be hidden after show: {requests:?}"
+    );
+}
+
+#[test]
 fn repeated_cycles_visit_every_stashed_window() {
     let (mut s, mut sv) = setup();
     add_titled(&mut s, &mut sv, "first");
