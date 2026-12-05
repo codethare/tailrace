@@ -19,6 +19,7 @@ pkg/
 .ai/
 .aider*
 .agent/
+.agents/
 .anthropic/
 .claude/
 .codex/
