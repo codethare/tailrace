@@ -33,7 +33,7 @@ pub enum WindowHome {
 pub struct WindowPlacement {
     pub home: WindowHome,
     pub is_floating: bool,
-    pub width: f32,
+    pub proportion: f32,
     pub bounds: ContentBounds,
 }
 
@@ -79,7 +79,7 @@ pub fn resolve(
         }
     }
 
-    let width = default_window_width.unwrap_or(config.default_window_width);
+    let proportion = default_window_width.unwrap_or(config.default_window_width);
     let mut bounds = query.client_bounds;
     if let Some(min_width) = min_width {
         bounds.min_width = min_width;
@@ -93,13 +93,13 @@ pub fn resolve(
         return WindowPlacement {
             home: WindowHome::Scratchpad,
             is_floating,
-            width,
+            proportion,
             bounds,
         };
     }
 
     let (name_output, target_slot) = match open_on_workspace {
-        Some(WorkspaceTarget::Number(number)) => (None, Some(number - 1)),
+        Some(WorkspaceTarget::Number(number)) => (None, number.checked_sub(1)),
         Some(WorkspaceTarget::Name(name)) => config
             .workspace_slot(name)
             .map_or((None, None), |(output, slot)| (output, Some(slot))),
@@ -117,7 +117,7 @@ pub fn resolve(
             workspace_idx,
         },
         is_floating,
-        width,
+        proportion,
         bounds,
     }
 }
@@ -177,6 +177,9 @@ mod tests {
         let mut missing_output = rule("foot");
         missing_output.open_on_workspace = Some(WorkspaceTarget::Name("chat".into()));
 
+        let mut zero_workspace = rule("foot");
+        zero_workspace.open_on_workspace = Some(WorkspaceTarget::Number(0));
+
         let mut scratch = rule("scratch");
         scratch.scratchpad = true;
         scratch.open_on_workspace = Some(WorkspaceTarget::Number(9));
@@ -204,7 +207,7 @@ mod tests {
                         workspace_idx: 2,
                     },
                     is_floating: true,
-                    width: 0.25,
+                    proportion: 0.25,
                     bounds: ContentBounds {
                         min_width: 100,
                         max_width: 300,
@@ -230,7 +233,7 @@ mod tests {
                         workspace_idx: 3,
                     },
                     is_floating: false,
-                    width: Config::default().default_window_width,
+                    proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
             },
@@ -252,7 +255,29 @@ mod tests {
                         workspace_idx: 3,
                     },
                     is_floating: false,
-                    width: Config::default().default_window_width,
+                    proportion: Config::default().default_window_width,
+                    bounds: ContentBounds::default(),
+                },
+            },
+            Case {
+                name: "zero workspace number stays total and falls back",
+                rules: vec![zero_workspace],
+                workspaces: vec![],
+                focused_output: 0,
+                focused_workspaces: [1, 2],
+                query: RuleQuery {
+                    app_id: Some("foot"),
+                    title: None,
+                    has_parent: false,
+                    client_bounds: ContentBounds::default(),
+                },
+                expected: WindowPlacement {
+                    home: WindowHome::Workspace {
+                        output_idx: 0,
+                        workspace_idx: 1,
+                    },
+                    is_floating: false,
+                    proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
             },
@@ -271,7 +296,7 @@ mod tests {
                 expected: WindowPlacement {
                     home: WindowHome::Scratchpad,
                     is_floating: true,
-                    width: 0.25,
+                    proportion: 0.25,
                     bounds: ContentBounds {
                         min_width: 100,
                         max_width: 300,
@@ -297,7 +322,7 @@ mod tests {
                         workspace_idx: 1,
                     },
                     is_floating: true,
-                    width: Config::default().default_window_width,
+                    proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
             },

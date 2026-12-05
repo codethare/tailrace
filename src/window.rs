@@ -410,12 +410,14 @@ fn add_window(
         },
         |idx| wm.outputs[idx].focused_workspace_idx,
     );
-    let is_scratchpad = matches!(placement.home, WindowHome::Scratchpad);
-    let output_idx = match placement.home {
-        WindowHome::Workspace { output_idx, .. } => output_idx,
+    let (output_idx, workspace_idx) = match placement.home {
+        WindowHome::Workspace {
+            output_idx,
+            workspace_idx,
+        } => (output_idx, Some(workspace_idx)),
         // A hidden window has no home; its eventual floating rectangle still
         // starts on the focused output.
-        WindowHome::Scratchpad => focused_output_idx,
+        WindowHome::Scratchpad => (focused_output_idx, None),
     };
 
     let output = &wm.outputs[output_idx];
@@ -424,7 +426,7 @@ fn add_window(
     // rect) so the first manage pass moves them into place.
     let rightmost = common::initial_rectangle(output.non_exclusive, &config);
     let floating_rect = if placement.is_floating {
-        common::center_rectangle(output.non_exclusive, &config, placement.width)
+        common::center_rectangle(output.non_exclusive, &config, placement.proportion)
     } else {
         rightmost
     };
@@ -433,7 +435,7 @@ fn add_window(
     start_rect.x = output.non_exclusive.x + output.non_exclusive.width;
 
     let river_node = pending.river_window.get_node(qh, ());
-    let mut geom = WindowGeom::new(placement.width, start_rect);
+    let mut geom = WindowGeom::new(placement.proportion, start_rect);
     geom.is_floating = placement.is_floating;
     geom.floating = floating_rect;
     geom.capture_sessions = pending.capture_sessions;
@@ -445,19 +447,15 @@ fn add_window(
         river_window: pending.river_window,
         river_node,
         geom,
-        is_scratchpad,
+        is_scratchpad: workspace_idx.is_none(),
     };
 
-    if is_scratchpad {
+    let Some(workspace_idx) = workspace_idx else {
         // No workspace slot and no focus: the hidden queue owns it until Show.
         crate::scratchpad::push_front(&mut wm.scratchpad, window);
         return;
-    }
-
-    let workspace_idx = match placement.home {
-        WindowHome::Workspace { workspace_idx, .. } => workspace_idx,
-        WindowHome::Scratchpad => unreachable!("scratchpad returned above"),
     };
+
     let workspace = &mut wm.outputs[output_idx].workspace_list[workspace_idx];
 
     // A new window landing here means the user is actively using this
