@@ -49,6 +49,8 @@ fn every_action() -> Vec<KeybindingAction> {
         A::MoveWindowRightOrToOutputRight,
         A::ToggleWorkspaceFloating,
         A::ToggleStickyWindow,
+        A::StashWindow,
+        A::ToggleScratchpad,
         A::FocusWorkspaceAbove,
         A::FocusWorkspaceBelow,
         A::FocusWorkspaceOrOutputAbove,
