@@ -347,8 +347,9 @@ pub enum WorkspaceTarget {
 /// Rule matching windows by exact app_id and glob title. All set fields must
 /// match. Title supports `*` (any run, including empty) and `?` (single char).
 ///
-/// The remaining fields are applied to matching windows when they are mapped;
-/// for each of them the first matching rule that sets it wins.
+/// The remaining fields are applied to matching windows when they are mapped.
+/// `floating` and `scratchpad` are any-match; for every other field, the first
+/// matching rule that sets it wins.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WindowRule {
@@ -682,6 +683,21 @@ mod tests {
         assert_eq!(config.window_rules.len(), 2);
         assert!(config.window_rules[0].matches(Some("footclient"), None));
         assert!(config.window_rules[1].matches(None, Some("file-a.txt")));
+    }
+
+    #[test]
+    fn window_rule_matches_requires_a_matcher_and_all_set_fields() {
+        assert!(!WindowRule::default().matches(Some("foot"), Some("foot")));
+
+        let both = WindowRule {
+            app_id: Some("foot".into()),
+            title: Some("file-*".into()),
+            ..WindowRule::default()
+        };
+        assert!(both.matches(Some("foot"), Some("file-a.txt")));
+        assert!(!both.matches(Some("other"), Some("file-a.txt")));
+        assert!(!both.matches(Some("foot"), Some("editor.txt")));
+        assert!(!both.matches(Some("foot"), None));
     }
 
     #[test]

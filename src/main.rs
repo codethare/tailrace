@@ -15,6 +15,7 @@ mod log;
 mod output;
 mod overview;
 mod river;
+mod rules;
 mod scratchpad;
 mod seat;
 mod spawn;

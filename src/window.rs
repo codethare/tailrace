@@ -9,9 +9,8 @@ use crate::actions::PointerAction;
 use crate::app::AppData;
 use crate::layout::{self, common};
 use crate::river::river_window_v1::{self, RiverWindowV1};
-use crate::types::{
-    ContentBounds, PendingWindow, Status, Window, WindowGeom, WindowRule, WorkspaceTarget,
-};
+use crate::rules::{self, RuleQuery, WindowHome};
+use crate::types::{ContentBounds, PendingWindow, Status, Window, WindowGeom};
 use crate::wm::WindowManager;
 
 /// Handle a river_window_v1 event. Returns true when a manage sequence
@@ -395,63 +394,37 @@ fn add_window(
     qh: &QueueHandle<AppData>,
 ) {
     let config = wm.config.clone();
-    // For each rule field the first matching rule that sets it wins; `floating`
-    // is an any-match so a later rule cannot un-float a window.
-    let matched: Vec<&WindowRule> = config
-        .window_rules
-        .iter()
-        .filter(|rule| rule.matches(pending.app_id.as_deref(), pending.title.as_deref()))
-        .collect();
-    // Scratchpad membership is map-time state. It wins over open_on_workspace
-    // and open_on_output: a hidden window has no home until it is shown.
-    let is_scratchpad = matched.iter().any(|rule| rule.scratchpad);
-    // A named workspace also pins its own output, below an explicit
-    // `open_on_output` rule.
-    let (name_output, target_slot) = if is_scratchpad {
-        (None, None)
-    } else {
-        match matched
-            .iter()
-            .find_map(|rule| rule.open_on_workspace.as_ref())
-        {
-            Some(WorkspaceTarget::Number(number)) => (None, Some(number - 1)),
-            Some(WorkspaceTarget::Name(name)) => config
-                .workspace_slot(name)
-                .map_or((None, None), |(output, slot)| (output, Some(slot))),
-            None => (None, None),
-        }
-    };
-    let output_name = if is_scratchpad {
-        None
-    } else {
-        matched
-            .iter()
-            .find_map(|rule| rule.open_on_output.as_deref())
-            .or(name_output)
-    };
-    let output_idx = output_name
-        .and_then(|name| {
+    let placement = rules::resolve(
+        &config,
+        RuleQuery {
+            app_id: pending.app_id.as_deref(),
+            title: pending.title.as_deref(),
+            has_parent: pending.has_parent,
+            client_bounds: pending.bounds,
+        },
+        focused_output_idx,
+        |name| {
             wm.outputs
                 .iter()
-                .position(|o| o.name.as_deref() == Some(name))
-        })
-        .unwrap_or(focused_output_idx);
-    let ws_idx = target_slot.unwrap_or(wm.outputs[output_idx].focused_workspace_idx);
-    let width = matched
-        .iter()
-        .find_map(|rule| rule.default_window_width)
-        .unwrap_or(config.default_window_width);
+                .position(|output| output.name.as_deref() == Some(name))
+        },
+        |idx| wm.outputs[idx].focused_workspace_idx,
+    );
+    let is_scratchpad = matches!(placement.home, WindowHome::Scratchpad);
+    let output_idx = match placement.home {
+        WindowHome::Workspace { output_idx, .. } => output_idx,
+        // A hidden window has no home; its eventual floating rectangle still
+        // starts on the focused output.
+        WindowHome::Scratchpad => focused_output_idx,
+    };
 
     let output = &wm.outputs[output_idx];
-
-    let is_floating =
-        matched.iter().any(|rule| rule.floating) || pending.has_parent || is_scratchpad;
 
     // New windows start just off the right edge (or at the centered floating
     // rect) so the first manage pass moves them into place.
     let rightmost = common::initial_rectangle(output.non_exclusive, &config);
-    let floating_rect = if is_floating {
-        common::center_rectangle(output.non_exclusive, &config, width)
+    let floating_rect = if placement.is_floating {
+        common::center_rectangle(output.non_exclusive, &config, placement.width)
     } else {
         rightmost
     };
@@ -460,18 +433,11 @@ fn add_window(
     start_rect.x = output.non_exclusive.x + output.non_exclusive.width;
 
     let river_node = pending.river_window.get_node(qh, ());
-    let mut geom = WindowGeom::new(width, start_rect);
-    geom.is_floating = is_floating;
+    let mut geom = WindowGeom::new(placement.width, start_rect);
+    geom.is_floating = placement.is_floating;
     geom.floating = floating_rect;
     geom.capture_sessions = pending.capture_sessions;
-    // The client's hint, overridden by rules where they say so.
-    geom.bounds = pending.bounds;
-    if let Some(min) = matched.iter().find_map(|rule| rule.min_width) {
-        geom.bounds.min_width = min;
-    }
-    if let Some(max) = matched.iter().find_map(|rule| rule.max_width) {
-        geom.bounds.max_width = max;
-    }
+    geom.bounds = placement.bounds;
     let window = Window {
         identifier: pending.identifier,
         title: pending.title,
@@ -488,7 +454,11 @@ fn add_window(
         return;
     }
 
-    let workspace = &mut wm.outputs[output_idx].workspace_list[ws_idx];
+    let workspace_idx = match placement.home {
+        WindowHome::Workspace { workspace_idx, .. } => workspace_idx,
+        WindowHome::Scratchpad => unreachable!("scratchpad returned above"),
+    };
+    let workspace = &mut wm.outputs[output_idx].workspace_list[workspace_idx];
 
     // A new window landing here means the user is actively using this
     // workspace; clear former_output_name so previously-migrated windows
