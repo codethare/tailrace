@@ -374,6 +374,89 @@ fn client_resize_request_resizes_a_floating_window() {
     s.manage(&mut sv);
 }
 
+/// An interactive resize changes the slot while the drag runs: both pointer
+/// and touch operations must re-send the zero-origin slot content clip for the
+/// current content size, not reuse the placement cache.
+#[test]
+fn interactive_resize_updates_the_slot_content_clip() {
+    let (mut s, mut sv) = build();
+    let seat = s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let window = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleWorkspaceFloating,
+    );
+    s.manage(&mut sv);
+
+    let content = |s: &Session| {
+        let geom = s.state.wm.outputs[0].workspace_list[0].window_list[0]
+            .geom
+            .current;
+        (geom.width - 6, geom.height - 6)
+    };
+
+    s.send(
+        &mut sv,
+        window.clone(),
+        EVT_WIN_POINTER_RESIZE_REQUESTED,
+        vec![Argument::Object(seat.clone()), Argument::Uint(5)],
+    );
+    s.manage(&mut sv);
+    sv.clear_request_log();
+    s.send(
+        &mut sv,
+        seat.clone(),
+        EVT_SEAT_OP_DELTA,
+        vec![Argument::Int(40), Argument::Int(20)],
+    );
+    s.manage(&mut sv);
+    let (width, height) = content(&s);
+    assert_eq!(
+        content_clips(&sv, &window),
+        vec![format!("i0,i0,i{width},i{height}")],
+        "a pointer resize must clip content to the new slot"
+    );
+    s.send(&mut sv, seat.clone(), EVT_SEAT_OP_RELEASE, vec![]);
+    s.manage(&mut sv);
+
+    s.send(
+        &mut sv,
+        window.clone(),
+        EVT_WIN_TOUCH_RESIZE_REQUESTED,
+        vec![
+            Argument::Object(seat.clone()),
+            Argument::Int(3),
+            Argument::Uint(5),
+        ],
+    );
+    s.manage(&mut sv);
+    sv.clear_request_log();
+    s.send(
+        &mut sv,
+        seat.clone(),
+        EVT_SEAT_OP_DELTA_TOUCH,
+        vec![Argument::Int(3), Argument::Int(35), Argument::Int(25)],
+    );
+    s.manage(&mut sv);
+    let (width, height) = content(&s);
+    assert_eq!(
+        content_clips(&sv, &window),
+        vec![format!("i0,i0,i{width},i{height}")],
+        "a touch resize must clip content to the new slot"
+    );
+    s.send(
+        &mut sv,
+        seat,
+        EVT_SEAT_OP_RELEASE_TOUCH,
+        vec![Argument::Int(3)],
+    );
+    s.manage(&mut sv);
+}
+
 /// A touch point on a floating window moves it (river v6 interactive touch
 /// operations); deltas for other touch points are ignored, and releasing the
 /// point ends the operation.

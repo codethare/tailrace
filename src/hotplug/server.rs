@@ -340,6 +340,16 @@ pub(super) fn count_requests(server: &MiniServer, object: &ObjectId, opcode: u16
         .count()
 }
 
+/// `set_content_clip_box` request args seen on a window, in send order.
+pub(super) fn content_clips(server: &MiniServer, window: &ObjectId) -> Vec<String> {
+    server
+        .requests_for(window)
+        .into_iter()
+        .filter(|(_, op, _)| *op == REQ_WIN_SET_CONTENT_CLIP_BOX)
+        .map(|(_, _, args)| args)
+        .collect()
+}
+
 /// Client-created objects of a given interface, in creation order.
 pub(super) fn children_with_interface(server: &MiniServer, interface: &str) -> Vec<ObjectId> {
     server

@@ -184,14 +184,21 @@ pub fn compute_clip_box(
     }
 }
 
+/// The content rectangle inside the border, never negative. A live window's
+/// slot is kept at or above twice the border width, so this only floors a
+/// transient negative rectangle during an output reconfiguration.
+fn content_size(geom: &WindowGeom, border_width: i32) -> (i32, i32) {
+    (
+        (geom.current.width - 2 * border_width).max(0),
+        (geom.current.height - 2 * border_width).max(0),
+    )
+}
+
 /// Send the window's proposed content size and dimension bound, unless the
 /// window is currently being captured (resizing a captured window rescales
 /// the stream).
 fn propose_dimensions(river_window: &RiverWindowV1, geom: &mut WindowGeom, border_width: i32) {
-    let content = (
-        (geom.current.width - 2 * border_width).max(0),
-        (geom.current.height - 2 * border_width).max(0),
-    );
+    let content = content_size(geom, border_width);
     if geom.capture_sessions > 0 || geom.sent_dimensions == Some(content) {
         return;
     }
@@ -204,6 +211,27 @@ fn propose_dimensions(river_window: &RiverWindowV1, geom: &mut WindowGeom, borde
         content.1.max(geom.bounds.min_height),
     );
     geom.sent_dimensions = Some(content);
+}
+
+/// Clip the client's content to its slot's content rectangle. The origin is
+/// always zero, so this cuts only the right and bottom content edges: a
+/// client that ignores its proposed size cannot overlap its neighbours.
+/// Output-edge clipping stays on `set_clip_box`; the two boxes compose.
+///
+/// Not gated on `sent_dimensions`: a captured window keeps its proposal (the
+/// stream must not rescale) but its slot clip still follows the layout.
+/// Fullscreen windows are skipped because river owns their clipping there,
+/// and only a stale value would be left behind.
+pub fn place_content_clip(river_window: &RiverWindowV1, geom: &mut WindowGeom, border_width: i32) {
+    if geom.is_fullscreen {
+        return;
+    }
+    let content = content_size(geom, border_width);
+    if geom.sent_content_clip == Some(content) {
+        return;
+    }
+    river_window.set_content_clip_box(0, 0, content.0, content.1);
+    geom.sent_content_clip = Some(content);
 }
 
 /// Send geometry/show/clip requests for a window, skipping redundant ones.
@@ -222,6 +250,7 @@ pub fn place_window(
     };
 
     propose_dimensions(river_window, geom, border_width);
+    place_content_clip(river_window, geom, border_width);
 
     if geom.sent_current.is_none_or(|sent| !sent.eql(geom.current)) {
         river_node.set_position(geom.current.x + border_width, geom.current.y + border_width);
@@ -257,11 +286,13 @@ pub fn place_window(
         geom.sent_visible = Some(visible);
     }
 
-    // Clips content *and* borders (the x/y are in node coordinates, hence the
-    // border inset in compute_clip_box). Not set_content_clip_box: river sizes
-    // the border frame from the content-clip intersection but positions it
-    // from the node origin, so a clip cutting the left (or top) edge draws the
-    // frame shifted into the window instead of around the visible part.
+    // Output-edge clipping: clips content *and* borders against the output
+    // (the x/y are in node coordinates, hence the border inset in
+    // compute_clip_box). It has to stay on set_clip_box: river sizes the
+    // border frame from the content-clip intersection but positions it from
+    // the node origin, so a content clip cutting the left (or top) edge would
+    // draw the frame shifted into the window instead of around the visible
+    // part. The zero-origin content clip above only handles the slot edges.
     let clip = compute_clip_box(geom.current, output_rect, border_width as u8);
     if geom.sent_clip.is_none_or(|sent| !sent.eql(clip)) {
         river_window.set_clip_box(clip.x, clip.y, clip.width, clip.height);
@@ -430,6 +461,28 @@ mod tests {
         assert_eq!(clip.height, 400);
         assert_eq!(clip.x, -3);
         assert_eq!(clip.y, -3);
+    }
+
+    #[test]
+    fn compute_clip_box_keeps_the_output_intersection_when_both_edges_cut() {
+        // The window is larger than the output on every side, so the output
+        // edge is cut on both the left and the right (and both top and
+        // bottom). The box must be exactly the output intersection, offset by
+        // the border inset that aligns it with the content: an overshoot like
+        // `output_left - window_left` added to the width would let the
+        // neighbouring slot show through.
+        let window = Rectangle {
+            x: -400,
+            y: -300,
+            width: 2700,
+            height: 1600,
+        };
+        let clip = compute_clip_box(window, OUTPUT, 3);
+
+        assert_eq!(clip.width, OUTPUT.width);
+        assert_eq!(clip.height, OUTPUT.height);
+        assert_eq!(clip.x, -window.x - 3);
+        assert_eq!(clip.y, -window.y - 3);
     }
 
     #[test]

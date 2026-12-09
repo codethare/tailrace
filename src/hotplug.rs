@@ -88,7 +88,8 @@ const REQ_WIN_HIDE: u16 = 4;
 const REQ_WIN_SHOW: u16 = 5;
 const REQ_WIN_SET_CAPABILITIES: u16 = 14;
 const REQ_WIN_SET_CLIP_BOX: u16 = 21;
-/// Must not be used: river positions the border frame at the node origin.
+/// Slot content clipping, origin always zero. Output-edge clipping stays on
+/// set_clip_box, which river intersects with the border boxes.
 const REQ_WIN_SET_CONTENT_CLIP_BOX: u16 = 22;
 const REQ_WIN_SET_DIMENSION_BOUNDS: u16 = 23;
 // river_xkb_binding_v1 events (pressed=0, released=1) and requests
@@ -148,7 +149,8 @@ mod server;
 mod session;
 
 use server::{
-    MiniServer, children_with_interface, count_requests, node_positions, pointer_binding_objects,
+    MiniServer, children_with_interface, content_clips, count_requests, node_positions,
+    pointer_binding_objects,
 };
 use session::{Session, build};
 
