@@ -24,6 +24,10 @@ use crate::river::river_xkb_binding_v1::RiverXkbBindingV1;
 use crate::river::river_xkb_bindings_v1::RiverXkbBindingsV1;
 use crate::river::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use crate::river::zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1};
+use crate::river::{
+    RIVER_LAYER_SHELL_V1_INTERFACE, RIVER_WINDOW_MANAGER_V1_INTERFACE,
+    RIVER_XKB_BINDINGS_V1_INTERFACE,
+};
 use crate::types::{PendingWindow, Status};
 use crate::wm::{LayerShellFocus, WindowManager};
 
@@ -158,28 +162,28 @@ impl Dispatch<WlRegistry, ()> for AppData {
         crate::debug!("global {interface} v{version}");
         match interface.as_str() {
             "river_window_manager_v1" => {
-                const VERSION: u32 = 6;
-                if version < VERSION {
-                    crate::error!("river_window_manager_v1 v{version}, need at least v{VERSION}");
+                let required = RIVER_WINDOW_MANAGER_V1_INTERFACE.version;
+                if version < required {
+                    crate::error!("river_window_manager_v1 v{version}, need at least v{required}");
                     std::process::exit(1);
                 }
-                state.river_wm = Some(registry.bind(name, VERSION, qh, ()));
+                state.river_wm = Some(registry.bind(name, required, qh, ()));
             }
             "river_xkb_bindings_v1" => {
-                const VERSION: u32 = 3;
-                if version < VERSION {
-                    crate::error!("river_xkb_bindings_v1 v{version}, need at least v{VERSION}");
+                let required = RIVER_XKB_BINDINGS_V1_INTERFACE.version;
+                if version < required {
+                    crate::error!("river_xkb_bindings_v1 v{version}, need at least v{required}");
                     std::process::exit(1);
                 }
-                state.river_xkb = Some(registry.bind(name, VERSION, qh, ()));
+                state.river_xkb = Some(registry.bind(name, required, qh, ()));
             }
             "river_layer_shell_v1" => {
-                const VERSION: u32 = 1;
-                if version < VERSION {
-                    crate::error!("river_layer_shell_v1 v{version}, need at least v{VERSION}");
+                let required = RIVER_LAYER_SHELL_V1_INTERFACE.version;
+                if version < required {
+                    crate::error!("river_layer_shell_v1 v{version}, need at least v{required}");
                     std::process::exit(1);
                 }
-                state.river_layer_shell = Some(registry.bind(name, VERSION, qh, ()));
+                state.river_layer_shell = Some(registry.bind(name, required, qh, ()));
             }
             // Optional: only used for cursor feedback during pointer ops.
             "wl_seat" => state.wl_seat_version = version,

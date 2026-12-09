@@ -596,3 +596,85 @@ fn detaching_an_output_prunes_its_mru_before_any_extra_manage() {
     assert_eq!(s.state.wm.focused_output_idx, before);
     assert!(s.state.wm.focused_window().is_none());
 }
+
+/// Every workspace carries an identity of its own: two outputs never hand out
+/// the same one.
+#[test]
+fn workspace_identities_are_unique_across_outputs() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "HDMI-A-1", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+
+    let ids: Vec<_> = s
+        .state
+        .wm
+        .outputs
+        .iter()
+        .flat_map(|output| output.workspace_list.iter().map(|workspace| workspace.id))
+        .collect();
+    let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), 20, "both outputs expose their fixed slots");
+    assert_eq!(
+        unique.len(),
+        ids.len(),
+        "workspace identities must not be shared"
+    );
+}
+
+/// A detached output's workspaces come back with the identities they had, and
+/// a later output never reuses a detached workspace's identity.
+#[test]
+fn workspace_identities_survive_detach_and_are_never_reused() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let detached_ids: Vec<_> = s.state.wm.outputs[0]
+        .workspace_list
+        .iter()
+        .map(|workspace| workspace.id)
+        .collect();
+
+    // Suspend: the last output is removed, so its workspaces are detached.
+    let edp = sv.output_id("eDP-1");
+    s.send(&mut sv, edp, EVT_OUT_REMOVED, vec![]);
+    s.manage(&mut sv);
+    assert!(s.state.wm.outputs.is_empty());
+
+    // Resume on the same output name: the workspaces return with their
+    // identities intact.
+    s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let restored_ids: Vec<_> = s.state.wm.outputs[0]
+        .workspace_list
+        .iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert_eq!(
+        restored_ids, detached_ids,
+        "detach/restore keeps every workspace's identity"
+    );
+
+    // A different output that appears later gets fresh identities, even
+    // though the old ones are now live again.
+    s.add_output(&mut sv, "DP-1", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let fresh_ids: Vec<_> = s.state.wm.outputs[1]
+        .workspace_list
+        .iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert!(
+        fresh_ids.iter().all(|id| !restored_ids.contains(id)),
+        "workspace identities are never reused"
+    );
+}

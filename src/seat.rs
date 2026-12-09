@@ -174,9 +174,12 @@ pub fn seat_event(
             seat_removed(state, seat);
             false
         }
+        // Inert events, including v7 keyboard_input: river only sends it after
+        // notify_next_keyboard_input, which tailrace never requests.
         river_seat_v1::Event::WlSeat { .. }
         | river_seat_v1::Event::ShellSurfaceInteraction { .. }
-        | river_seat_v1::Event::PointerPosition { .. } => false,
+        | river_seat_v1::Event::PointerPosition { .. }
+        | river_seat_v1::Event::KeyboardInput => false,
         river_seat_v1::Event::OpRelease => {
             end_op(state, seat, output_idx, workspace_idx, focused_win_idx);
             false

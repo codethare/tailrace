@@ -151,16 +151,28 @@ impl MiniServer {
         let children = Arc::new(Mutex::new(Vec::new()));
         let requests = Arc::new(Mutex::new(Vec::new()));
         // Globals advertised to every registry the client creates, in bind order.
-        // The wm and xkb versions must match the VERSION constants in app.rs:
-        // if tailrace's floor moves past them, the client exits and the tests fail.
+        // River's version comes from the same vendored XML the client binds, so
+        // the harness advertises exactly the protocol tailrace was built against.
         let globals: [(
             &'static wayland_backend::protocol::Interface,
             u32,
             &'static str,
         ); 5] = [
-            (&RIVER_WINDOW_MANAGER_V1_INTERFACE, 6, "wm"),
-            (&RIVER_XKB_BINDINGS_V1_INTERFACE, 3, "xkb"),
-            (&RIVER_LAYER_SHELL_V1_INTERFACE, 1, "ls"),
+            (
+                &RIVER_WINDOW_MANAGER_V1_INTERFACE,
+                RIVER_WINDOW_MANAGER_V1_INTERFACE.version,
+                "wm",
+            ),
+            (
+                &RIVER_XKB_BINDINGS_V1_INTERFACE,
+                RIVER_XKB_BINDINGS_V1_INTERFACE.version,
+                "xkb",
+            ),
+            (
+                &RIVER_LAYER_SHELL_V1_INTERFACE,
+                RIVER_LAYER_SHELL_V1_INTERFACE.version,
+                "ls",
+            ),
             // Bound by the client only once river_seat_v1.wl_seat names it.
             (&WL_SEAT_INTERFACE, 9, "wl_seat"),
             // Optional cursor feedback during pointer operations.
@@ -274,11 +286,11 @@ impl MiniServer {
         &mut self,
         interface: &'static wayland_backend::protocol::Interface,
     ) -> ObjectId {
-        // The version decides which requests the client may send: river main
-        // advertises v6 for the window-management objects, and tailrace v6
-        // paths (touch ops, content clip, capabilities) are rejected on v4.
+        // The version decides which requests the client may send. River's
+        // window-management objects carry the vendored XML's version; other
+        // interfaces here are only used for their v4 events.
         let version = match interface.name {
-            "river_window_v1" | "river_seat_v1" | "river_output_v1" => 6,
+            "river_window_v1" | "river_seat_v1" | "river_output_v1" => interface.version,
             _ => 4,
         };
         self.backend
