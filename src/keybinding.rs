@@ -88,6 +88,18 @@ pub fn setup_keybindings(state: &mut crate::app::AppData) {
                 continue;
             };
             let proxy = xkb_bindings.get_xkb_binding(&seat_state.river_seat, keysym, mods, &qh, ());
+            // The override is part of the binding's initial configuration and
+            // must precede `enable`. Inherit is the global index; disabled is
+            // the per-binding escape hatch from a global pin.
+            match kb.layout_override {
+                crate::types::LayoutOverride::Inherit => {
+                    if let Some(layout) = config.keybindings_layout_override {
+                        proxy.set_layout_override(layout);
+                    }
+                }
+                crate::types::LayoutOverride::Disabled => {}
+                crate::types::LayoutOverride::Index(layout) => proxy.set_layout_override(layout),
+            }
             proxy.enable();
             seat_state.xkb_bindings.push(crate::app::XkbBinding {
                 proxy,

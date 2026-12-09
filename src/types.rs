@@ -452,6 +452,51 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     p == pattern.len()
 }
 
+/// XKB layout to interpret a keybinding in, independent of the layout the
+/// keyboard is currently on. `Inherit` uses the global
+/// `keybindings_layout_override`; `Disabled` always follows the active layout;
+/// `Index` is a zero-based layout number for each keyboard.
+///
+/// A table is the `{ index = N }` form; the keywords are plain strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LayoutOverride {
+    #[default]
+    Inherit,
+    Disabled,
+    Index(u32),
+}
+
+impl<'de> Deserialize<'de> for LayoutOverride {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Keyword {
+            Inherit,
+            Disabled,
+        }
+        /// Wrapper so `{ index = N }` rejects other keys instead of ignoring
+        /// them like a plain struct variant would.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Index {
+            index: u32,
+        }
+        /// The keywords are plain strings; `{ index = N }` is a table, so the
+        /// two shapes cannot be confused.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Keyword(Keyword),
+            Index(Index),
+        }
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::Keyword(Keyword::Inherit) => Self::Inherit,
+            Raw::Keyword(Keyword::Disabled) => Self::Disabled,
+            Raw::Index(Index { index }) => Self::Index(index),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keybinding {
@@ -459,6 +504,9 @@ pub struct Keybinding {
     /// Modifier names: shift, ctrl, mod1, mod3, mod4, mod5.
     pub modifiers: Vec<String>,
     pub action: KeybindingAction,
+    /// Per-binding XKB layout override; omitted means inherit the global one.
+    #[serde(default)]
+    pub layout_override: LayoutOverride,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -493,6 +541,10 @@ pub struct Config {
     /// moves and the workspace has windows scrolled off-screen.
     pub overflow_indicator: bool,
     pub spawn_at_startup: Vec<Vec<String>>,
+    /// XKB layout index applied to every binding that inherits it (zero-based,
+    /// per keyboard). `None` means bindings follow the active layout unless
+    /// they set `layout_override` themselves.
+    pub keybindings_layout_override: Option<u32>,
     pub keybindings: Vec<Keybinding>,
     pub pointer_bindings: Vec<PointerBinding>,
     pub window_rules: Vec<WindowRule>,
@@ -548,6 +600,7 @@ impl Default for Config {
             focus_follows_pointer: false,
             overflow_indicator: true,
             spawn_at_startup: Vec::new(),
+            keybindings_layout_override: None,
             keybindings: Vec::new(),
             pointer_bindings: Vec::new(),
             window_rules: Vec::new(),
