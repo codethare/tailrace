@@ -269,7 +269,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for AppData {
                     && let Some((oi, wi, wi2)) = state.wm.locate_window(locked)
                 {
                     state.wm.focused_output_idx = Some(oi);
-                    state.wm.outputs[oi].focused_workspace_idx = wi;
+                    state.wm.outputs[oi].set_focused_workspace_idx(wi);
                     state.wm.outputs[oi].workspace_list[wi].focused_window_idx = Some(wi2);
                 }
                 state.wm.lock_focus = None;

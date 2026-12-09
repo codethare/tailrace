@@ -207,7 +207,7 @@ fn focused_output(wm: &WindowManager) -> Option<&crate::types::Output> {
 fn focus_key(wm: &WindowManager) -> Option<FocusKey> {
     let output = wm.focused_output_idx?;
     let out = wm.outputs.get(output)?;
-    let workspace = out.focused_workspace_idx;
+    let workspace = out.focused_workspace_idx();
     let focused = out.workspace_list.get(workspace);
     let window = focused.and_then(|workspace| {
         workspace
@@ -387,7 +387,7 @@ fn plan_for(wm: &WindowManager) -> Option<Plan> {
     if output.is_removed || output.rectangle.width <= 0 {
         return None;
     }
-    let workspace = output.workspace_list.get(output.focused_workspace_idx)?;
+    let workspace = output.workspace_list.get(output.focused_workspace_idx())?;
     let mut rects = Vec::new();
     let mut focused = None;
     for (idx, window) in workspace.window_list.iter().enumerate() {

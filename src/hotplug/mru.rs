@@ -75,7 +75,7 @@ fn focus_window_last_crosses_workspaces() {
         &mut sv,
         KeybindingAction::MoveWindowToWorkspaceNumber(2),
     );
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 1);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 1);
 
     // A second window on workspace 1 takes the focus, and the MRU remembers
     // the window on workspace 2.
@@ -85,7 +85,8 @@ fn focus_window_last_crosses_workspaces() {
     dispatch(&mut s, &mut sv, KeybindingAction::FocusWindowLast);
     assert_eq!(focused_id(&s), Some("id-0".to_string()));
     assert_eq!(
-        s.state.wm.outputs[0].focused_workspace_idx, 1,
+        s.state.wm.outputs[0].focused_workspace_idx(),
+        1,
         "focus follows the window to its workspace"
     );
     assert_eq!(mru(&s), vec!["id-0", "second"], "and it becomes the front");

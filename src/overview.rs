@@ -10,7 +10,7 @@
 use crate::app::{AppData, SeatState};
 use crate::layout;
 use crate::river::river_window_v1::RiverWindowV1;
-use crate::types::{OverviewEntry, OverviewHome, OverviewState, Rectangle, Status};
+use crate::types::{OverviewEntry, OverviewState, Rectangle, Status};
 use crate::wm::WindowManager;
 
 /// Compute the grid cell rectangles for `total` windows inside `area`.
@@ -77,11 +77,9 @@ pub fn enter(state: &mut AppData) {
         state.wm.config.vertical_gap,
     );
 
-    // Capture before any mutation below.
-    let previous_workspace = Some(OverviewHome {
-        output_idx,
-        workspace_idx: state.wm.outputs[output_idx].focused_workspace_idx,
-    });
+    // Capture before any mutation below. The home is the workspace identity,
+    // so a reorder while the overview is open cannot retarget cancel.
+    let previous_workspace = Some(state.wm.outputs[output_idx].focused_workspace);
 
     let mut entries = Vec::with_capacity(total);
     let mut slot = 0usize;
@@ -128,9 +126,11 @@ pub fn cancel(state: &mut AppData) {
     let prev = ov_state.previous_workspace;
     exit_overview(state, ov_state);
 
-    if let Some(p) = prev {
-        state.wm.focused_output_idx = Some(p.output_idx);
-        state.wm.outputs[p.output_idx].focused_workspace_idx = p.workspace_idx;
+    if let Some(id) = prev
+        && let Some((output_idx, workspace_idx)) = state.wm.locate_workspace(id)
+    {
+        state.wm.focused_output_idx = Some(output_idx);
+        state.wm.outputs[output_idx].set_focused_workspace_idx(workspace_idx);
     }
 }
 
@@ -156,7 +156,7 @@ pub fn select(state: &mut AppData) {
 
     state.wm.focused_output_idx = Some(loc.output_idx);
     let output = &mut state.wm.outputs[loc.output_idx];
-    output.focused_workspace_idx = loc.workspace_idx;
+    output.set_focused_workspace_idx(loc.workspace_idx);
     output.workspace_list[loc.workspace_idx].focused_window_idx = Some(loc.window_idx);
 }
 

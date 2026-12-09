@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use crate::river::river_window_v1::RiverWindowV1;
 use crate::types::{
-    Config, DetachedOutput, Output, OverviewHome, OverviewState, PendingWindow, Status,
-    WORKSPACE_COUNT, Window, Workspace, WorkspaceId,
+    Config, DetachedOutput, Output, OverviewState, PendingWindow, Status, WORKSPACE_COUNT, Window,
+    Workspace, WorkspaceId,
 };
 
 /// How many windows the MRU list remembers. A window closes rarely enough that
@@ -44,7 +44,7 @@ pub struct WindowManager {
     pub config: std::rc::Rc<Config>,
     pub outputs: Vec<Output>,
     pub focused_output_idx: Option<usize>,
-    pub previous_workspace: Option<OverviewHome>,
+    pub previous_workspace: Option<WorkspaceId>,
     pub pending_windows: Vec<PendingWindow>,
     /// Hidden scratchpad windows, front first. They are deliberately absent
     /// from every output/workspace; a shown scratchpad window lives in a
@@ -131,7 +131,27 @@ impl WindowManager {
     /// (output_idx, workspace_idx) of the focused workspace.
     pub fn current_ws_idx(&self) -> Option<(usize, usize)> {
         let output = self.focused_output()?;
-        Some((self.focused_output_idx?, output.focused_workspace_idx))
+        Some((self.focused_output_idx?, output.focused_workspace_idx()))
+    }
+
+    /// Identity of the focused workspace, independent of list positions.
+    pub fn focused_workspace_id(&self) -> Option<WorkspaceId> {
+        Some(self.focused_output()?.focused_workspace)
+    }
+
+    /// (output_idx, workspace_idx) of `id` in the live workspace lists.
+    /// Derived on demand: a stored position would retarget after a reorder.
+    pub fn locate_workspace(&self, id: WorkspaceId) -> Option<(usize, usize)> {
+        self.outputs
+            .iter()
+            .enumerate()
+            .find_map(|(output_idx, output)| {
+                output
+                    .workspace_list
+                    .iter()
+                    .position(|workspace| workspace.id == id)
+                    .map(|workspace_idx| (output_idx, workspace_idx))
+            })
     }
 
     pub fn workspace(&self, output_idx: usize, workspace_idx: usize) -> Option<&Workspace> {
@@ -276,13 +296,13 @@ impl WindowManager {
 
     /// Sticky windows follow the focused workspace of their output. An
     /// invariant, not a hook on each switch path: it is idempotent, and the
-    /// paths that change `focused_workspace_idx` stay unaware of stickiness.
+    /// paths that change the focused workspace stay unaware of stickiness.
     pub fn pull_sticky_windows(&mut self) {
         for output in self.outputs.iter_mut() {
             if output.is_removed {
                 continue;
             }
-            let target_idx = output.focused_workspace_idx;
+            let target_idx = output.focused_workspace_idx();
             // Taken out first: two &mut Workspace from the same workspace
             // list cannot coexist (see move_window_to_workspace).
             let mut target_list =
