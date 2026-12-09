@@ -14,7 +14,7 @@ use crate::app::AppData;
 use crate::layout;
 use crate::river::river_layer_shell_output_v1::RiverLayerShellOutputV1;
 use crate::river::river_output_v1::{self, RiverOutputV1};
-use crate::types::{Output, Rectangle, Status, Workspace};
+use crate::types::{Output, Rectangle, Status};
 use crate::wm::WindowManager;
 
 /// A new river output appeared (river_window_manager_v1.output event).
@@ -40,12 +40,13 @@ pub fn add(
         layer_shell.map(|layer_shell| layer_shell.get_output(&river_output, qh, ()));
 
     let had_previous_output = !wm.outputs.is_empty();
+    let workspace_list = wm.new_workspaces();
     wm.outputs.push(Output {
         river_output,
         river_layer_shell_output,
         wl_output: None,
         name: None,
-        workspace_list: std::array::from_fn(|_| Workspace::new()),
+        workspace_list,
         focused_workspace_idx: 0,
         rectangle: Rectangle::default(),
         non_exclusive: Rectangle::default(),

@@ -41,3 +41,23 @@ wayland_scanner::generate_client_code!("./protocol/river-window-management-v1.xm
 wayland_scanner::generate_client_code!("./protocol/river-xkb-bindings-v1.xml");
 wayland_scanner::generate_client_code!("./protocol/river-layer-shell-v1.xml");
 wayland_scanner::generate_client_code!("./protocol/wlr-layer-shell-unstable-v1.xml");
+
+// The vendored XML is the single source of truth for the protocol versions
+// tailrace binds: never restate them as literals. A refresh that raises a
+// version is an API change, so `tests::vendored_protocol_versions_are_reviewed`
+// pins the reviewed values and fails until the new events/requests are handled.
+pub use self::interfaces::rls::RIVER_LAYER_SHELL_V1_INTERFACE;
+pub use self::interfaces::rxkb::RIVER_XKB_BINDINGS_V1_INTERFACE;
+pub use self::interfaces::tailrace::RIVER_WINDOW_MANAGER_V1_INTERFACE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vendored_protocol_versions_are_reviewed() {
+        assert_eq!(RIVER_WINDOW_MANAGER_V1_INTERFACE.version, 7);
+        assert_eq!(RIVER_XKB_BINDINGS_V1_INTERFACE.version, 3);
+        assert_eq!(RIVER_LAYER_SHELL_V1_INTERFACE.version, 1);
+    }
+}

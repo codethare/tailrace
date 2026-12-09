@@ -271,6 +271,19 @@ impl Session {
                 }
             }
         }
+        let mut workspace_ids = std::collections::HashSet::new();
+        let workspaces = wm.outputs.iter().flat_map(|out| &out.workspace_list).chain(
+            wm.detached_outputs
+                .values()
+                .flat_map(|out| &out.workspace_list),
+        );
+        for workspace in workspaces {
+            assert!(
+                workspace_ids.insert(workspace.id),
+                "workspace identity {:?} is shared by two workspaces",
+                workspace.id
+            );
+        }
     }
 }
 
