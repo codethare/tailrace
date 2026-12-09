@@ -114,6 +114,235 @@ fn focused_window(s: &Session) -> &crate::types::Window {
     s.state.wm.focused_window().expect("a window is focused")
 }
 
+fn layout_binding(
+    key: &str,
+    layout_override: crate::types::LayoutOverride,
+) -> crate::types::Keybinding {
+    crate::types::Keybinding {
+        key: key.into(),
+        modifiers: vec!["mod4".into()],
+        action: KeybindingAction::Exit,
+        layout_override,
+    }
+}
+
+/// Binding objects that have not been destroyed, in creation order. A rebuild
+/// (new seat, reload) leaves the old objects in the server's child list.
+fn live_bindings(server: &MiniServer) -> Vec<ObjectId> {
+    children_with_interface(server, "river_xkb_binding_v1")
+        .into_iter()
+        .filter(|object| count_requests(server, object, REQ_BINDING_DESTROY) == 0)
+        .collect()
+}
+
+fn binding_requests(server: &MiniServer, object: &ObjectId) -> Vec<(u16, String)> {
+    server
+        .requests_for(object)
+        .into_iter()
+        .map(|(_, op, args)| (op, args))
+        .collect()
+}
+
+/// The override is not seat-specific configuration: a transient seat created
+/// later for a remote session is rebuilt through the same path and must get
+/// the same pin as the physical one.
+#[test]
+fn a_transient_seat_gets_the_same_layout_configuration() {
+    use crate::types::LayoutOverride;
+    let (mut s, mut sv) = build();
+    s.config_mut().keybindings = vec![
+        layout_binding("a", LayoutOverride::Inherit),
+        layout_binding("b", LayoutOverride::Index(2)),
+    ];
+    s.config_mut().keybindings_layout_override = Some(1);
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let first_seat_bindings = live_bindings(&sv);
+    assert_eq!(first_seat_bindings.len(), 2);
+
+    let transient = s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    let global = sv.add_wl_seat_global();
+    s.add_wl_seat_global(&mut sv, transient, global);
+    s.manage(&mut sv);
+
+    assert_eq!(s.state.seats.len(), 2);
+    for object in &first_seat_bindings {
+        assert_eq!(
+            count_requests(&sv, object, REQ_BINDING_DESTROY),
+            1,
+            "the rebuild must not leave the first seat's old bindings alive"
+        );
+    }
+    let bindings = live_bindings(&sv);
+    assert_eq!(bindings.len(), 4, "two bindings on each of two seats");
+    for (idx, object) in bindings.iter().enumerate() {
+        let expected = if idx % 2 == 0 {
+            vec![
+                (REQ_XKB_SET_LAYOUT_OVERRIDE, "u1".into()),
+                (REQ_XKB_ENABLE, String::new()),
+            ]
+        } else {
+            vec![
+                (REQ_XKB_SET_LAYOUT_OVERRIDE, "u2".into()),
+                (REQ_XKB_ENABLE, String::new()),
+            ]
+        };
+        assert_eq!(binding_requests(&sv, object), expected, "binding {idx}");
+    }
+    s.check_consistent();
+}
+
+/// A reload rebuilds the whole binding list, so a removed global leaves no
+/// pinned object behind, and a failed parse keeps the running bindings (and
+/// their overrides) untouched.
+#[test]
+fn reload_rebuilds_bindings_and_leaves_no_stale_pin() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+
+    let dir = std::env::temp_dir().join(format!(
+        "tailrace-layout-override-reload-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    s.state.config_path = Some(path.clone());
+
+    let pinned = "keybindings_layout_override = 1\n\n\
+                  [[keybindings]]\nkey = \"a\"\nmodifiers = [\"mod4\"]\naction = \"exit\"\n\n\
+                  [[keybindings]]\nkey = \"b\"\nmodifiers = [\"mod4\"]\naction = \"exit\"\n\
+                  layout_override = \"disabled\"\n";
+    std::fs::write(&path, pinned).unwrap();
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ReloadConfig);
+    s.manage(&mut sv);
+
+    let pinned_bindings = live_bindings(&sv);
+    assert_eq!(pinned_bindings.len(), 2);
+    assert_eq!(s.state.wm.config.keybindings_layout_override, Some(1));
+    assert_eq!(
+        binding_requests(&sv, &pinned_bindings[0]),
+        vec![
+            (REQ_XKB_SET_LAYOUT_OVERRIDE, "u1".into()),
+            (REQ_XKB_ENABLE, String::new()),
+        ],
+        "reload reapplies the global override"
+    );
+    assert_eq!(
+        binding_requests(&sv, &pinned_bindings[1]),
+        vec![(REQ_XKB_ENABLE, String::new())],
+        "the per-binding disabled choice survives reload"
+    );
+
+    // A parse error keeps the running configuration, overrides included.
+    std::fs::write(&path, "keybindings_layout_override = \"one\"\n").unwrap();
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ReloadConfig);
+    s.manage(&mut sv);
+    assert_eq!(s.state.wm.config.keybindings_layout_override, Some(1));
+    for (idx, object) in pinned_bindings.iter().enumerate() {
+        assert_eq!(
+            count_requests(&sv, object, REQ_BINDING_DESTROY),
+            0,
+            "a failed reload must not tear down the running bindings"
+        );
+        assert_eq!(
+            binding_requests(&sv, object),
+            if idx == 0 {
+                vec![
+                    (REQ_XKB_SET_LAYOUT_OVERRIDE, "u1".into()),
+                    (REQ_XKB_ENABLE, String::new()),
+                ]
+            } else {
+                vec![(REQ_XKB_ENABLE, String::new())]
+            }
+        );
+    }
+
+    // Removing the global destroys the pinned objects; the replacements must
+    // not inherit the old override.
+    std::fs::write(
+        &path,
+        "[[keybindings]]\nkey = \"a\"\nmodifiers = [\"mod4\"]\naction = \"exit\"\n",
+    )
+    .unwrap();
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ReloadConfig);
+    s.manage(&mut sv);
+    for object in &pinned_bindings {
+        assert_eq!(
+            count_requests(&sv, object, REQ_BINDING_DESTROY),
+            1,
+            "the pinned binding object must be replaced"
+        );
+    }
+    let unpinned = live_bindings(&sv);
+    assert_eq!(unpinned.len(), 1);
+    assert_eq!(
+        binding_requests(&sv, &unpinned[0]),
+        vec![(REQ_XKB_ENABLE, String::new())],
+        "no stale pin survives the rebuild"
+    );
+    assert_eq!(s.state.wm.config.keybindings_layout_override, None);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The override is part of a binding's initial configuration: sent after the
+/// object exists and before `enable`, per binding and per seat. Inherit takes
+/// the global index, disabled drops it, and an explicit index wins. An index
+/// past the layout count is passed through unchanged; river/xkbcommon bring
+/// it back into range.
+#[test]
+fn layout_override_is_sent_after_creation_and_before_enable() {
+    use crate::types::LayoutOverride;
+    let (mut s, mut sv) = build();
+    s.config_mut().keybindings = vec![
+        layout_binding("a", LayoutOverride::Inherit),
+        layout_binding("b", LayoutOverride::Disabled),
+        layout_binding("c", LayoutOverride::Index(99)),
+    ];
+    s.config_mut().keybindings_layout_override = Some(1);
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+
+    let bindings = children_with_interface(&sv, "river_xkb_binding_v1");
+    assert_eq!(bindings.len(), 3, "one binding object per config entry");
+    let requests = |idx: usize| -> Vec<(u16, String)> {
+        sv.requests_for(&bindings[idx])
+            .into_iter()
+            .map(|(_, op, args)| (op, args))
+            .collect()
+    };
+    assert_eq!(
+        requests(0),
+        vec![
+            (REQ_XKB_SET_LAYOUT_OVERRIDE, "u1".into()),
+            (REQ_XKB_ENABLE, String::new()),
+        ],
+        "inherit uses the global index, configured before enable"
+    );
+    assert_eq!(
+        requests(1),
+        vec![(REQ_XKB_ENABLE, String::new())],
+        "disabled suppresses the global override"
+    );
+    assert_eq!(
+        requests(2),
+        vec![
+            (REQ_XKB_SET_LAYOUT_OVERRIDE, "u99".into()),
+            (REQ_XKB_ENABLE, String::new()),
+        ],
+        "an explicit index overrides the global one, out of range included"
+    );
+    s.check_consistent();
+}
+
 /// No action may panic or leave an out-of-bounds focus index behind.
 #[test]
 fn every_action_keeps_the_state_consistent() {

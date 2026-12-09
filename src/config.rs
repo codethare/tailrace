@@ -385,6 +385,110 @@ mod tests {
         assert!(parse("preset_column_widths = [{ fixed = -1 }]").is_err());
     }
 
+    /// Layout overrides are a three-state per-binding value plus an optional
+    /// global index. Omitted fields must leave the setting alone rather than
+    /// defaulting to "disabled", and every wrong shape must be loud.
+    #[test]
+    fn layout_overrides_parse_in_all_three_binding_forms() {
+        use crate::types::LayoutOverride;
+        let binding = |extra: &str| {
+            format!("[[keybindings]]\nkey = \"x\"\nmodifiers = []\naction = \"exit\"\n{extra}")
+        };
+
+        // Omitted everywhere: no global pin, inherit per binding.
+        let config = parse(&binding("")).unwrap();
+        assert_eq!(config.keybindings_layout_override, None);
+        assert_eq!(
+            config.keybindings[0].layout_override,
+            LayoutOverride::Inherit
+        );
+
+        // Explicit inherit is the same as omitting the field.
+        let config = parse(&binding("layout_override = \"inherit\"\n")).unwrap();
+        assert_eq!(
+            config.keybindings[0].layout_override,
+            LayoutOverride::Inherit
+        );
+
+        let config = parse(&binding("layout_override = \"disabled\"\n")).unwrap();
+        assert_eq!(
+            config.keybindings[0].layout_override,
+            LayoutOverride::Disabled
+        );
+
+        let config = parse(&binding("layout_override = { index = 3 }\n")).unwrap();
+        assert_eq!(
+            config.keybindings[0].layout_override,
+            LayoutOverride::Index(3)
+        );
+
+        // The global index is optional and zero is a valid layout.
+        let config = parse("keybindings_layout_override = 1\n").unwrap();
+        assert_eq!(config.keybindings_layout_override, Some(1));
+        let config = parse(&format!("keybindings_layout_override = 0\n{}", binding(""))).unwrap();
+        assert_eq!(config.keybindings_layout_override, Some(0));
+
+        // The index is not checked against the user's layout count:
+        // xkbcommon/river bring an out-of-range one back into range.
+        let config = parse(&binding("layout_override = { index = 99 }\n")).unwrap();
+        assert_eq!(
+            config.keybindings[0].layout_override,
+            LayoutOverride::Index(99)
+        );
+        assert!(parse("keybindings_layout_override = 99\n").is_ok());
+    }
+
+    #[test]
+    fn invalid_layout_overrides_are_rejected() {
+        let binding = |extra: &str| {
+            format!("[[keybindings]]\nkey = \"x\"\nmodifiers = []\naction = \"exit\"\n{extra}")
+        };
+        for extra in [
+            "layout_override = \"sometimes\"\n",
+            "layout_override = true\n",
+            "layout_override = -1\n",
+            "layout_override = { index = -1 }\n",
+            "layout_override = { index = 1.5 }\n",
+            "layout_override = { index = \"one\" }\n",
+            "layout_override = { indexx = 1 }\n",
+            "layout_override = { disabled = true }\n",
+        ] {
+            assert!(parse(&binding(extra)).is_err(), "{extra}");
+        }
+        for global in [
+            "keybindings_layout_override = -1\n",
+            "keybindings_layout_override = 1.5\n",
+            "keybindings_layout_override = \"one\"\n",
+            "keybindings_layout_override = true\n",
+        ] {
+            assert!(parse(global).is_err(), "{global}");
+        }
+    }
+
+    /// Duplicate key/modifier entries are not a config error: the compositor
+    /// decides which match fires, and every entry keeps its own override.
+    #[test]
+    fn duplicate_bindings_keep_their_order_and_overrides() {
+        use crate::types::LayoutOverride;
+        let config = parse(
+            "[[keybindings]]\nkey = \"x\"\nmodifiers = [\"mod4\"]\naction = \"exit\"\n\n\
+             [[keybindings]]\nkey = \"x\"\nmodifiers = [\"mod4\"]\naction = \"close_window\"\n\
+             layout_override = \"disabled\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.keybindings.len(), 2);
+        assert_eq!(config.keybindings[0].action, KeybindingAction::Exit);
+        assert_eq!(
+            config.keybindings[0].layout_override,
+            LayoutOverride::Inherit
+        );
+        assert_eq!(config.keybindings[1].action, KeybindingAction::CloseWindow);
+        assert_eq!(
+            config.keybindings[1].layout_override,
+            LayoutOverride::Disabled
+        );
+    }
+
     /// The shipped example must parse against the schema and must not change
     /// behaviour when copied verbatim: its binding sections are commented out,
     /// so it falls back to the built-in defaults. A hand-maintained copy of

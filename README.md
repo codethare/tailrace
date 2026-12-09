@@ -142,6 +142,7 @@ the error is printed.
 | `border.focused_color`, `border.unfocused_color` | | `{ r, g, b, a }` with 0–255 channels and 0.0–1.0 alpha |
 | `cursor.theme`, `cursor.size` | | XCursor theme and size (omit for the default cursor) |
 | `spawn_at_startup` | `[]` | Commands spawned detached at startup |
+| `keybindings_layout_override` | | Zero-based XKB layout index pinned for every binding that inherits it; per-binding `layout_override` can disable or replace it |
 | `[[workspace]]` | `[]` | Names for workspaces, so bindings and rules can refer to them: `name`, `slot` (1-10), optional `output` |
 | `window_rules` | `[]` | Match by `app_id` and/or glob `title`; matched windows float, open on a workspace or output, open at a width, or stash in the scratchpad |
 
@@ -211,6 +212,32 @@ for compatibility with rill-ed) toggles the focused *window*'s floating state.
 workspace of its output, i3/kwm style. A sticky window keeps the focus when it
 had it before the switch, and never takes the focus from a window already on
 the target workspace. Un-marking leaves it where it is.
+
+### XKB layout overrides
+
+Multi-layout users can keep `Super` bindings working on a non-Latin layout by
+pinning the XKB layout used to translate each key. Set the top-level
+`keybindings_layout_override` to a zero-based layout index to pin every binding;
+a binding can then choose its own treatment with `layout_override`:
+
+| `layout_override` | Meaning |
+|---|---|
+| `"inherit"` (default when omitted) | Use `keybindings_layout_override`, or the active layout when it is unset |
+| `"disabled"` | Always follow the keyboard's active layout, even with a global pin |
+| `{ index = 3 }` | Pin this binding to layout 3 |
+
+The index is zero-based and interpreted against each keyboard's own layout
+list. It is **not** checked against your layout count: an out-of-range index is
+sent as written and xkbcommon/river bring it back into range.
+
+The setting applies to every seat, including transient seats created later for
+remote-desktop or VM sessions. A reload destroys and rebuilds the binding list,
+so a removed override leaves no stale pin, and a reload that fails to parse
+keeps the running configuration intact. A global pin also applies to the reload
+binding, so if the pinned layout cannot produce its keysym, give `Super` `r`
+`layout_override = "disabled"` to keep reload reachable. Duplicate key/modifier
+entries are neither rejected nor shadowed by tailrace: each is registered and
+river decides which match fires.
 
 ### Scratchpad
 

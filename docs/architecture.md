@@ -36,7 +36,7 @@ state machine once per sequence:
 
 | `Status` | What the sequence does |
 |---|---|
-| `SetupBindings` | Create xkb and pointer bindings from the config, then go to `Layout` |
+| `SetupBindings` | Create xkb and pointer bindings from the config (the xkb layout override is configured before each binding is enabled), then go to `Layout` |
 | `Layout` | `layout::apply` (init pending windows, hotplug, then `update` + focus/borders) and `layout::snap_to_finish` (commit geometry), then `None` |
 | `Overview` | `overview::apply_borders` + `snap_to_finish`, then `None` |
 | `PointerAction` | `op_start_pointer` and follow the drag in `seat::op_action`; ends on `OpRelease` |

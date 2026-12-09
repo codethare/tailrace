@@ -94,6 +94,8 @@ const REQ_WIN_SET_DIMENSION_BOUNDS: u16 = 23;
 // river_xkb_binding_v1 events (pressed=0, released=1) and requests
 // (destroy=0, set_layout_override=1, enable=2, disable=3)
 const EVT_XKB_BINDING_PRESSED: u16 = 0;
+const REQ_XKB_SET_LAYOUT_OVERRIDE: u16 = 1;
+const REQ_XKB_ENABLE: u16 = 2;
 const REQ_XKB_DISABLE: u16 = 3;
 // both river_xkb_binding_v1 and river_pointer_binding_v1 have destroy = 0
 const REQ_BINDING_DESTROY: u16 = 0;

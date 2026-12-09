@@ -4,7 +4,7 @@
 //! Default keybindings and pointer bindings (ported from rill-ed keybinding.zig).
 
 use crate::actions::{KeybindingAction, PointerAction};
-use crate::types::{Keybinding, PointerBinding};
+use crate::types::{Keybinding, LayoutOverride, PointerBinding};
 /// Default keybindings, ported from rill-ed (keybinding.zig).
 pub fn default_keybindings() -> Vec<Keybinding> {
     use KeybindingAction as A;
@@ -13,6 +13,7 @@ pub fn default_keybindings() -> Vec<Keybinding> {
             key: key.into(),
             modifiers: modifiers.iter().map(|m| m.to_string()).collect(),
             action,
+            layout_override: LayoutOverride::Inherit,
         }
     }
 

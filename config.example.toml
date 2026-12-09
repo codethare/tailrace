@@ -94,11 +94,31 @@ unfocused_color = { r = 160, g = 160, b = 160, a = 1.0 }
 #              ({ adjust_window_width = -0.1 }); see README for the actions.
 #              spawn takes an argv list, not a shell line: for pipes use
 #              { spawn = ["sh", "-c", "foo | bar"] }
+#   layout_override: XKB layout used to translate this key, independent of the
+#              active one. "inherit" (default) follows
+#              keybindings_layout_override, "disabled" always follows the
+#              active layout, and { index = N } pins a zero-based layout
+#              number for each keyboard. The index is not checked against the
+#              user's layout count; xkbcommon/river bring it back into range.
+#              A global pin can make the reload binding unreachable when its
+#              layout lacks that keysym, so give reload layout_override =
+#              "disabled" if you pin everything else.
+#
+# XKB layout pinned for every binding that inherits it (zero-based, per
+# keyboard). Omitted means bindings follow the keyboard's active layout unless
+# they set layout_override themselves.
+# keybindings_layout_override = 1
 #
 # [[keybindings]]
 # key = "q"
 # modifiers = ["mod4"]
 # action = "close_window"
+#
+# [[keybindings]]
+# key = "r"
+# modifiers = ["mod4"]
+# action = "reload_config"
+# layout_override = "disabled"
 #
 # [[keybindings]]
 # key = "minus"
