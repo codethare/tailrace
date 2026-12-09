@@ -151,9 +151,10 @@ Rule fields: `floating`, `scratchpad`, `open_on_workspace` (1-10 as in
 output name such as `HDMI-A-1`; one that is not attached falls back to the
 focused output), `default_window_width` (a proportion of the output in
 `(0, 1]`, as at the top level) and `min_width` / `max_width` (content pixels,
-overriding the client's own size hint). For each field the first matching rule that sets it
-wins; `floating` and `scratchpad` are any-match. A value outside 1-10 for a number
-`open_on_workspace`, a workspace name nothing declares, or a `min_width`
+overriding the client's own size hint; zero means no bound). For each field
+the first matching rule that sets it wins; `floating` and `scratchpad` are
+any-match. A value outside 1-10 for a number `open_on_workspace`, a workspace
+name nothing declares, a negative `min_width` / `max_width`, or a `min_width`
 greater than the `max_width` beside it is a parse error.
 
 `scratchpad = true` stashes a matching window as soon as it maps: it does not

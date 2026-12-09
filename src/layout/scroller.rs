@@ -257,15 +257,19 @@ fn width_with_gap(window: &WindowGeom, non_exclusive: Rectangle, config: &Config
     };
     let width_with_gap = (base_width * proportion) as i32;
 
-    let content = width_with_gap - gap - borders;
+    let content = (width_with_gap - gap - borders).max(0);
     let clamped = if content < window.bounds.min_width {
         window.bounds.min_width
     } else if window.bounds.max_width > 0 && content > window.bounds.max_width {
         window.bounds.max_width
     } else {
-        return width_with_gap;
+        content
     };
-    clamped + gap + borders
+    // A column is never narrower than the border ring (twice the border
+    // width): a zero-content window would otherwise be invisible, and a
+    // negative client hint must not defeat the floor.
+    let content = clamped.max(0);
+    content + gap + borders
 }
 
 fn focused_window_layout(
@@ -712,6 +716,27 @@ mod tests {
 
         apply(&mut windows, Some(0), &config);
         assert_eq!(windows[0].finish.unwrap().width, 406);
+    }
+
+    /// A client's negative minimum must not defeat the slot floor: a column is
+    /// never narrower than the border ring (twice the border width), so a
+    /// zero-content window cannot disappear.
+    #[test]
+    fn a_negative_client_minimum_cannot_shrink_the_slot_below_the_borders() {
+        let config = Config::default();
+        let border_ring = 2 * config.border.width as i32;
+        for min_width in [-1, -500] {
+            let mut windows = vec![tiled(0.001)];
+            windows[0].bounds.min_width = min_width;
+
+            apply(&mut windows, Some(0), &config);
+
+            assert_eq!(
+                windows[0].finish.unwrap().width,
+                border_ring,
+                "min_width = {min_width} must not shrink the slot below the borders"
+            );
+        }
     }
 
     /// Maximize-to-edges fills the workspace area over the gaps without taking
