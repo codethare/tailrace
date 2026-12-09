@@ -220,8 +220,9 @@ fn propose_dimensions(river_window: &RiverWindowV1, geom: &mut WindowGeom, borde
 ///
 /// Not gated on `sent_dimensions`: a captured window keeps its proposal (the
 /// stream must not rescale) but its slot clip still follows the layout.
-/// Fullscreen windows are skipped because river owns their clipping there,
-/// and only a stale value would be left behind.
+/// Fullscreen windows are skipped because river ignores both boxes while the
+/// compositor owns the geometry, so sending one would only leave a stale value
+/// behind.
 pub fn place_content_clip(river_window: &RiverWindowV1, geom: &mut WindowGeom, border_width: i32) {
     if geom.is_fullscreen {
         return;
