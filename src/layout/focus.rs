@@ -43,7 +43,7 @@ pub(super) fn apply_focus_and_borders(wm: &mut WindowManager, seats: &mut [SeatS
         if output.is_removed {
             continue;
         }
-        let focused_ws = output.focused_workspace_idx;
+        let focused_ws = output.focused_workspace_idx();
         let is_focused_output = output_idx == foi;
         for (workspace_idx, workspace) in output.workspace_list.iter_mut().enumerate() {
             let ws_focus = workspace.focused_window_idx;
@@ -88,7 +88,7 @@ pub(super) fn apply_focus_and_borders(wm: &mut WindowManager, seats: &mut [SeatS
             ov_highlighted
         } else {
             let output = &wm.outputs[foi];
-            let workspace = &output.workspace_list[output.focused_workspace_idx];
+            let workspace = &output.workspace_list[output.focused_workspace_idx()];
             workspace
                 .focused_window_idx
                 .and_then(|fwi| workspace.window_list.get(fwi))

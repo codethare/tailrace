@@ -58,8 +58,9 @@ pub fn update(wm: &mut WindowManager) {
             clear_layout_anchors(&mut output.workspace_list);
             continue;
         }
+        let focused_workspace_idx = output.focused_workspace_idx();
         for (workspace_idx, workspace) in output.workspace_list.iter_mut().enumerate() {
-            let workspace_offset = workspace_idx as i32 - output.focused_workspace_idx as i32;
+            let workspace_offset = workspace_idx as i32 - focused_workspace_idx as i32;
             let y_offset = workspace_offset * output.rectangle.height;
 
             // Floating rest rects are absolute; when the output is replaced
@@ -68,7 +69,7 @@ pub fn update(wm: &mut WindowManager) {
             // Clamp it back in (mirrors the move/resize clamps). Only the
             // visible workspace: others are stacked off-screen by y_offset
             // by design.
-            if workspace_idx == output.focused_workspace_idx {
+            if workspace_idx == focused_workspace_idx {
                 for window in &mut workspace.window_list {
                     if window.geom.is_floating {
                         common::clamp_floating_into_output(&mut window.geom, output.rectangle);
@@ -214,12 +215,13 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             output_idx,
             wm.outputs.len(),
         );
-        if let Some(pw) = &mut wm.previous_workspace {
-            if pw.output_idx == output_idx {
-                wm.previous_workspace = None;
-            } else if pw.output_idx > output_idx {
-                pw.output_idx -= 1;
-            }
+        if let Some(previous) = wm.previous_workspace
+            && wm.outputs[output_idx]
+                .workspace_list
+                .iter()
+                .any(|workspace| workspace.id == previous)
+        {
+            wm.previous_workspace = None;
         }
 
         // When the last output is removed, the previously focused window
@@ -258,7 +260,7 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             continue;
         };
         output.workspace_list = detached.workspace_list;
-        output.focused_workspace_idx = detached.focused_workspace_idx;
+        output.focused_workspace = detached.focused_workspace;
         // The previous output's compositor-side state was destroyed on
         // removal; reset sent_* caches so show/proposeDimensions/setBorders
         // are re-issued for the fresh output.
@@ -325,7 +327,7 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             .or_else(|| wm.resume_focus.clone())
             && let Some((output_idx, workspace_idx, _)) = wm.locate_window(&focus)
         {
-            wm.outputs[output_idx].focused_workspace_idx = workspace_idx;
+            wm.outputs[output_idx].set_focused_workspace_idx(workspace_idx);
         }
         // Once windows have come back the capture has served its purpose;
         // until then it has to survive for the pass that restores them.
@@ -390,7 +392,7 @@ pub fn snap_to_finish(wm: &mut WindowManager) {
             continue;
         }
         let river_output = output.river_output.clone();
-        let focused_ws_idx = output.focused_workspace_idx;
+        let focused_ws_idx = output.focused_workspace_idx();
         for (workspace_idx, workspace) in output.workspace_list.iter_mut().enumerate() {
             let ws_focus = workspace.focused_window_idx;
             for (window_idx, window) in workspace.window_list.iter_mut().enumerate() {

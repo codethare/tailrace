@@ -126,6 +126,7 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
     let Some((output_idx, workspace_idx)) = state.wm.current_ws_idx() else {
         return;
     };
+    let current_workspace = state.wm.outputs[output_idx].workspace_list[workspace_idx].id;
     let config = state.wm.config.clone();
 
     match action {
@@ -483,11 +484,8 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                 _ => unreachable!(),
             };
             let Some(target) = target else { return };
-            state.wm.outputs[output_idx].focused_workspace_idx = target;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            state.wm.outputs[output_idx].set_focused_workspace_idx(target);
+            state.wm.previous_workspace = Some(current_workspace);
         }
         A::FocusWorkspaceOrOutputAbove | A::FocusWorkspaceOrOutputBelow => {
             let at_edge = if *action == A::FocusWorkspaceOrOutputAbove {
@@ -516,15 +514,16 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             let Some(previous) = state.wm.previous_workspace else {
                 return;
             };
-            if previous.output_idx >= state.wm.outputs.len() {
+            // Resolve the identity against the live lists: the workspace may
+            // have moved to another position (or output) since it was saved.
+            let Some((previous_output_idx, previous_workspace_idx)) =
+                state.wm.locate_workspace(previous)
+            else {
                 return;
-            }
-            state.wm.focused_output_idx = Some(previous.output_idx);
-            state.wm.outputs[previous.output_idx].focused_workspace_idx = previous.workspace_idx;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            };
+            state.wm.focused_output_idx = Some(previous_output_idx);
+            state.wm.outputs[previous_output_idx].set_focused_workspace_idx(previous_workspace_idx);
+            state.wm.previous_workspace = Some(current_workspace);
         }
         A::MoveWindowToWorkspaceAbove
         | A::MoveWindowToWorkspaceBelow
@@ -574,11 +573,8 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                 (output_idx, target_ws_idx),
                 window_idx,
             );
-            state.wm.outputs[output_idx].focused_workspace_idx = target_ws_idx;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            state.wm.outputs[output_idx].set_focused_workspace_idx(target_ws_idx);
+            state.wm.previous_workspace = Some(current_workspace);
         }
         A::FocusWorkspaceName(name) | A::MoveWindowToWorkspaceName(name) => {
             let Some((output_name, slot)) = config.workspace_slot(name) else {
@@ -610,21 +606,15 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                 return;
             }
             state.wm.focused_output_idx = Some(target_output);
-            state.wm.outputs[target_output].focused_workspace_idx = slot;
+            state.wm.outputs[target_output].set_focused_workspace_idx(slot);
             state.wm.needs_pointer_warp |= target_output != output_idx;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            state.wm.previous_workspace = Some(current_workspace);
         }
         A::FocusOutputLeft | A::FocusOutputRight | A::FocusOutputAbove | A::FocusOutputBelow => {
             if let Some(target) = adjacent_output(&state.wm, output_idx, action) {
                 state.wm.focused_output_idx = Some(target);
                 state.wm.needs_pointer_warp = true;
-                state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                    output_idx,
-                    workspace_idx,
-                });
+                state.wm.previous_workspace = Some(current_workspace);
             }
         }
         A::FocusOutputNext | A::FocusOutputPrevious => {
@@ -634,10 +624,7 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             };
             state.wm.focused_output_idx = Some(target);
             state.wm.needs_pointer_warp = true;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            state.wm.previous_workspace = Some(current_workspace);
         }
         A::MoveWorkspaceToOutputLeft
         | A::MoveWorkspaceToOutputRight
@@ -649,7 +636,10 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             // Both outputs keep their own slot: the two workspaces exchange
             // places, which is what moving a workspace between two monitors
             // with one workspace each looks like in niri.
-            let target_ws = state.wm.outputs[target_idx].focused_workspace_idx;
+            let target_ws = state.wm.outputs[target_idx].focused_workspace_idx();
+            // The swapped-in workspace is what the source is left showing;
+            // focus follows the moved one to the target.
+            let target_workspace = state.wm.outputs[target_idx].workspace_list[target_ws].id;
             let (a, b) = if output_idx < target_idx {
                 ((output_idx, workspace_idx), (target_idx, target_ws))
             } else {
@@ -662,13 +652,14 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                     &mut right[0].workspace_list[b.1],
                 );
             }
+            // Store the identities now sitting at each output's focused
+            // position; an index carried across the swap would name the wrong
+            // workspace.
+            state.wm.outputs[output_idx].set_focused_workspace_idx(workspace_idx);
+            state.wm.outputs[target_idx].set_focused_workspace_idx(target_ws);
             state.wm.focused_output_idx = Some(target_idx);
-            state.wm.outputs[target_idx].focused_workspace_idx = target_ws;
             state.wm.needs_pointer_warp = true;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            state.wm.previous_workspace = Some(target_workspace);
         }
         A::MoveWindowToOutputLeft
         | A::MoveWindowToOutputRight
@@ -692,7 +683,7 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             {
                 return;
             }
-            let target_ws_idx = state.wm.outputs[target_idx].focused_workspace_idx;
+            let target_ws_idx = state.wm.outputs[target_idx].focused_workspace_idx();
             state.wm.move_window_to_workspace(
                 (output_idx, workspace_idx),
                 (target_idx, target_ws_idx),
@@ -713,10 +704,7 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             }
             state.wm.focused_output_idx = Some(target_idx);
             state.wm.needs_pointer_warp = true;
-            state.wm.previous_workspace = Some(crate::types::OverviewHome {
-                output_idx,
-                workspace_idx,
-            });
+            state.wm.previous_workspace = Some(current_workspace);
         }
         _ => {}
     }

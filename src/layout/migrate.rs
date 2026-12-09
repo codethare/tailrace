@@ -74,7 +74,7 @@ pub(super) fn detach_output(wm: &mut WindowManager, removed_idx: usize) {
     }
     let detached = DetachedOutput {
         workspace_list: std::mem::take(&mut wm.outputs[removed_idx].workspace_list),
-        focused_workspace_idx: wm.outputs[removed_idx].focused_workspace_idx,
+        focused_workspace: wm.outputs[removed_idx].focused_workspace,
     };
     if let Some(old) = wm.detached_outputs.insert(name, detached) {
         for workspace in old.workspace_list {

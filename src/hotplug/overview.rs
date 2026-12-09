@@ -115,7 +115,7 @@ fn cancel_restores_the_workspace_you_came_from() {
     s.manage(&mut sv);
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceAbove);
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 0);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 0);
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::EnterOverview);
     s.manage(&mut sv);
@@ -126,8 +126,43 @@ fn cancel_restores_the_workspace_you_came_from() {
     s.manage(&mut sv);
     assert!(s.state.wm.overview_state.is_none());
     assert_eq!(
-        s.state.wm.outputs[0].focused_workspace_idx, 0,
+        s.state.wm.outputs[0].focused_workspace_idx(),
+        0,
         "cancel must restore the workspace the overview started from"
+    );
+    s.check_consistent();
+}
+
+/// Overview remembers its home workspace by identity: reordering the list
+/// while the grid is open must not send cancel to a neighbouring workspace.
+#[test]
+fn cancel_restores_the_home_workspace_identity_after_a_reorder() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.add_window(&mut sv);
+    s.manage(&mut sv);
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(5));
+    s.manage(&mut sv);
+    let target = s.state.wm.outputs[0].workspace_list[4].id;
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::EnterOverview);
+    s.manage(&mut sv);
+    assert_eq!(entry_count(&s), 1);
+
+    // A reorder moves the home workspace from position 5 to position 1.
+    s.state.wm.outputs[0].workspace_list.rotate_left(4);
+
+    press(&mut s, &mut sv, KeybindingAction::OverviewCancel);
+    s.manage(&mut sv);
+    assert!(s.state.wm.overview_state.is_none());
+    let focused = s.state.wm.outputs[0].focused_workspace_idx();
+    assert_eq!(
+        s.state.wm.outputs[0].workspace_list[focused].id, target,
+        "cancel must restore the home workspace, not the position it used to occupy"
     );
     s.check_consistent();
 }

@@ -524,7 +524,7 @@ fn toggle_from_another_workspace_summons_the_shown_window() {
         &crate::actions::KeybindingAction::FocusWorkspaceNumber(2),
     );
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 1);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 1);
     assert!(
         s.state.wm.outputs[0].workspace_list[1]
             .window_list
@@ -543,7 +543,7 @@ fn toggle_from_another_workspace_summons_the_shown_window() {
         1,
         "summoned to workspace 2"
     );
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 1);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 1);
     assert_eq!(focused_title(&s), Some("floating"));
 }
 
@@ -640,7 +640,7 @@ fn scratchpad_rule_ignores_open_on_workspace_and_output() {
         "open_on_workspace must not establish a home"
     );
     toggle(&mut s, &mut sv);
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 0);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 0);
     assert_eq!(workspace_windows(&s), 1);
 }
 
@@ -805,7 +805,7 @@ fn rule_stash_ignores_open_on_output_for_its_floating_rectangle() {
     s.add_output(&mut sv, "B", (1920, 0), (1920, 1080));
     s.manage(&mut sv);
     s.state.wm.focused_output_idx = Some(0);
-    s.state.wm.outputs[0].focused_workspace_idx = 0;
+    s.state.wm.outputs[0].set_focused_workspace_idx(0);
     s.state.wm.status = crate::types::Status::Layout;
     s.manage(&mut sv);
     s.config_mut().window_rules.push(WindowRule {

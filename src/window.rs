@@ -408,7 +408,7 @@ fn add_window(
                 .iter()
                 .position(|output| output.name.as_deref() == Some(name))
         },
-        |idx| wm.outputs[idx].focused_workspace_idx,
+        |idx| wm.outputs[idx].focused_workspace_idx(),
     );
     let (output_idx, workspace_idx) = match placement.home {
         WindowHome::Workspace {
