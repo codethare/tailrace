@@ -7,7 +7,7 @@ ref="${1:-main}"
 base="https://codeberg.org/river/river/raw/commit/$ref/protocol"
 dir="$(cd "$(dirname "$0")" && pwd)"
 
-for name in river-window-management-v1 river-xkb-bindings-v1 river-layer-shell-v1; do
+for name in river-window-management-v1 river-xkb-bindings-v1 river-layer-shell-v1 river-workspace-v1; do
     tmp="$dir/$name.xml.tmp"
     curl -fsS -o "$tmp" "$base/$name.xml"
     mv "$tmp" "$dir/$name.xml"
