@@ -68,6 +68,17 @@ fn fullscreen_window_sends_no_border_and_zero_origin_clip() {
             );
         }
     }
+    assert!(
+        s.state.wm.outputs[1].workspace_list[0].window_list[0]
+            .geom
+            .is_fullscreen,
+        "sanity: the toggle must have made the window fullscreen"
+    );
+    assert_eq!(
+        count_requests(&sv, &b_win, REQ_WIN_SET_CONTENT_CLIP_BOX),
+        0,
+        "a fullscreen window owns its clipping; the slot content clip must not be sent"
+    );
 }
 
 /// The `fullscreen` requests (opcode 19) sent for a window, as raw logged args.
@@ -464,6 +475,11 @@ fn a_captured_window_keeps_its_size_while_the_layout_moves_it() {
         node_positions(&sv, geom.x + 3, geom.y + 3) > 0,
         "the captured window must still follow the layout"
     );
+    assert_eq!(
+        content_clips(&sv, &win),
+        vec![format!("i0,i0,i{},i{}", geom.width - 6, geom.height - 6)],
+        "the captured window's slot content clip must still follow the layout"
+    );
 
     // Once the capture ends, the pending size is proposed again.
     sv.clear_request_log();
@@ -585,10 +601,12 @@ fn window_showing_only_its_border_band_is_hidden() {
 /// with a non-zero x/y (a window scrolled off the left edge) therefore draws
 /// the frame shifted into the window. With an uneven split, focusing the
 /// second window clamps it to the right edge and pushes the first one off the
-/// left, so its border used to be drawn offset from its content. The clip has
-/// to go through set_clip_box, which river intersects with the border boxes.
+/// left, so its border used to be drawn offset from its content. The
+/// output-edge clip has to go through set_clip_box, which river intersects
+/// with the border boxes; the slot content clip is a separate zero-origin box
+/// that cuts the right/bottom content edge instead.
 #[test]
-fn scrolled_window_clips_with_set_clip_box_not_content_clip() {
+fn scrolled_window_keeps_the_output_clip_and_adds_the_slot_content_clip() {
     let (mut s, mut sv) = build();
     s.add_seat(&mut sv);
     s.manage(&mut sv);
@@ -596,11 +614,11 @@ fn scrolled_window_clips_with_set_clip_box_not_content_clip() {
     s.manage(&mut sv);
     let w0 = s.add_window(&mut sv);
     s.manage(&mut sv);
-    let w1 = s.add_window(&mut sv);
+    let _w1 = s.add_window(&mut sv);
     s.manage(&mut sv);
 
-    // 6:5 does not fit on the output: focusing window 1 clamps it to the right
-    // edge and scrolls window 0 off the left.
+    // Uneven columns that do not fit on the output: focusing window 1 clamps
+    // it to the right edge and scrolls window 0 off the left.
     {
         let ws = &mut s.state.wm.outputs[0].workspace_list[0];
         ws.window_list[0].geom.proportion = 0.6;
@@ -612,6 +630,11 @@ fn scrolled_window_clips_with_set_clip_box_not_content_clip() {
     s.state.wm.status = crate::types::Status::Layout;
     s.manage(&mut sv);
 
+    // Widen window 0 as the focus moves, so this manage has to publish a new
+    // slot content clip instead of reusing the one cached from before.
+    s.state.wm.outputs[0].workspace_list[0].window_list[0]
+        .geom
+        .proportion = 0.7;
     s.state.wm.outputs[0].workspace_list[0].focused_window_idx = Some(1);
     crate::layout::update(&mut s.state.wm);
     s.state.wm.status = crate::types::Status::Layout;
@@ -641,13 +664,14 @@ fn scrolled_window_clips_with_set_clip_box_not_content_clip() {
         )],
         "the scrolled window must be clipped with a left-edge inset"
     );
-    for window in [&w0, &w1] {
-        assert_eq!(
-            count_requests(&sv, window, REQ_WIN_SET_CONTENT_CLIP_BOX),
-            0,
-            "set_content_clip_box would offset the border frame"
-        );
-    }
+
+    let content_w = geom.current.width - 6;
+    let content_h = geom.current.height - 6;
+    assert_eq!(
+        content_clips(&sv, &w0),
+        vec![format!("i0,i0,i{content_w},i{content_h}")],
+        "the slot content clip must stay at origin zero and follow the content size"
+    );
 }
 
 /// A client that cannot shrink below its own minimum gets a wider slot instead

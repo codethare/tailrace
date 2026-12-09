@@ -64,10 +64,12 @@ with `render_finish`.
 3. `layout::snap_to_finish` sets `current = finish` and issues the protocol
    requests through `layout::common::place_window`: `propose_dimensions` with
    `set_dimension_bounds` (skipped while `geom.capture_sessions > 0`, so a
-   screencast does not rescale), `set_position`, `show`/`hide` and
-   `set_clip_box`, each deduplicated against the `sent_*` caches on
-   `WindowGeom`. `raise_floating_windows` then raises every float above the
-   tiles, the focused float last, using `place_above` for all but the first.
+   screencast does not rescale), the zero-origin `set_content_clip_box` for
+   the slot's content size (still sent while captured), `set_position`,
+   `show`/`hide` and `set_clip_box` for the output edge, each deduplicated
+   against the `sent_*` caches on `WindowGeom`. `raise_floating_windows` then
+   raises every float above the tiles, the focused float last, using
+   `place_above` for all but the first.
 
 Focus is derived state: `focused_output_idx` → `focused_workspace_idx` →
 `focused_window_idx`. `apply_focus_and_borders` is the only place that talks
@@ -169,11 +171,17 @@ backend. Passing tests prove what tailrace *asks for*, not what river does.
   no content under it ("a border line like the first window detached"). A
   window whose content is entirely off the output must therefore be hidden
   (`layout/common.rs::place_window`).
-- **Clip with `set_clip_box`, not `set_content_clip_box`.** River sizes the
+- **Slot content clipping and output-edge clipping are separate.**
+  `set_content_clip_box(0, 0, content_w, content_h)` clips the client's content
+  to the slot, always at origin zero, so only the right/bottom content edge is
+  cut: a client that ignores its proposed size cannot overlap its neighbours.
+  The output edge stays on `set_clip_box` (the border-inset output
+  intersection), which clips content and borders together. River sizes the
   compositor border frame from the content-clip intersection but positions it
-  from the node origin, so a content clip that cuts the left or top edge draws
-  the frame shifted into the window. `set_clip_box` clips the border boxes
-  themselves instead, which stays aligned.
+  from the node origin, so using the content clip for an output-edge cut would
+  draw the frame shifted into the window; both boxes may be enabled at once.
+  Fullscreen windows skip the slot content clip because the compositor owns
+  their clipping. The content-rect show/hide rule is unchanged.
 - **Sticky is an invariant, not a switch hook.** `layout::update` starts with
   `WindowManager::pull_sticky_windows`, which moves every `geom.is_sticky`
   window onto its output's focused workspace. It runs after the overview early

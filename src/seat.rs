@@ -579,8 +579,8 @@ pub fn op_action(wm: &mut crate::wm::WindowManager) {
     };
 
     river_window.set_clip_box(0, 0, 0, 0);
-    // The op disabled clipping; forget the cache so the next layout pass
-    // restores the box even when it is unchanged.
+    // The op disabled output-edge clipping; forget the cache so the next
+    // layout pass restores the box even when it is unchanged.
     geom.sent_clip = None;
 
     let border = if geom.is_fullscreen { 0 } else { border_width };
@@ -588,6 +588,10 @@ pub fn op_action(wm: &mut crate::wm::WindowManager) {
         (geom.current.width - 2 * border).max(0),
         (geom.current.height - 2 * border).max(0),
     );
+    // The slot content clip follows the drag too, so a live resize cannot
+    // expose the old content outside the new bounds.
+    layout::common::place_content_clip(&river_window, geom, border);
+
     river_node.set_position(geom.current.x + border, geom.current.y + border);
 }
 

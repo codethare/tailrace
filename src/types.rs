@@ -86,6 +86,10 @@ pub struct WindowGeom {
     /// `set_dimension_bounds`; separate from `sent_current` because a captured
     /// window keeps its size while the layout still moves it.
     pub sent_dimensions: Option<(i32, i32)>,
+    /// Last content size sent with `set_content_clip_box` (origin is always
+    /// zero). Separate from `sent_dimensions`: a captured window freezes its
+    /// proposal but the slot clip still tracks the layout.
+    pub sent_content_clip: Option<(i32, i32)>,
     /// Active river_window_v1.capture_sessions count (screen capture). While
     /// it is non-zero the layout stops resizing the window.
     pub capture_sessions: u32,
@@ -116,6 +120,7 @@ impl WindowGeom {
             drag_origin: None,
             sent_current: None,
             sent_dimensions: None,
+            sent_content_clip: None,
             capture_sessions: 0,
             finish: None,
             sent_clip: None,
@@ -131,6 +136,7 @@ impl WindowGeom {
     pub fn forget_sent(&mut self) {
         self.sent_current = None;
         self.sent_dimensions = None;
+        self.sent_content_clip = None;
         self.sent_clip = None;
         self.sent_visible = None;
         self.sent_border_focused = None;
