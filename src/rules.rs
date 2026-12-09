@@ -33,13 +33,14 @@ pub enum WindowHome {
 pub struct WindowPlacement {
     pub home: WindowHome,
     pub is_floating: bool,
+    pub is_fullscreen: bool,
     pub proportion: f32,
     pub bounds: ContentBounds,
 }
 
 /// Resolve all matching rules once, preserving the configuration's per-field
-/// precedence: `floating` and `scratchpad` are any-match, every other effect
-/// is first-match.
+/// precedence: `floating`, `scratchpad`, `open_fullscreen` and
+/// `open_maximized` are any-match, every other effect is first-match.
 pub fn resolve(
     config: &Config,
     query: RuleQuery<'_>,
@@ -49,6 +50,8 @@ pub fn resolve(
 ) -> WindowPlacement {
     let mut is_scratchpad = false;
     let mut is_floating = false;
+    let mut is_fullscreen = false;
+    let mut is_maximized = false;
     let mut open_on_workspace = None;
     let mut open_on_output = None;
     let mut default_window_width = None;
@@ -62,6 +65,8 @@ pub fn resolve(
     {
         is_scratchpad |= rule.scratchpad;
         is_floating |= rule.floating;
+        is_fullscreen |= rule.open_fullscreen;
+        is_maximized |= rule.open_maximized;
         if open_on_workspace.is_none() {
             open_on_workspace = rule.open_on_workspace.as_ref();
         }
@@ -79,7 +84,7 @@ pub fn resolve(
         }
     }
 
-    let proportion = default_window_width.unwrap_or(config.default_window_width);
+    let configured_proportion = default_window_width.unwrap_or(config.default_window_width);
     let mut bounds = query.client_bounds;
     if let Some(min_width) = min_width {
         bounds.min_width = min_width;
@@ -89,14 +94,23 @@ pub fn resolve(
     }
     let is_floating = is_floating || query.has_parent || is_scratchpad;
 
+    // A scratchpad window is hidden, so fullscreen and maximized describe
+    // nothing. A floating window can be fullscreen, but maximizing is defined
+    // as the tiled column width and does not apply to it.
     if is_scratchpad {
         return WindowPlacement {
             home: WindowHome::Scratchpad,
             is_floating,
-            proportion,
+            is_fullscreen: false,
+            proportion: configured_proportion,
             bounds,
         };
     }
+    let proportion = if is_maximized && !is_floating {
+        1.0
+    } else {
+        configured_proportion
+    };
 
     let (name_output, target_slot) = match open_on_workspace {
         Some(WorkspaceTarget::Number(number)) => (None, number.checked_sub(1)),
@@ -117,6 +131,7 @@ pub fn resolve(
             workspace_idx,
         },
         is_floating,
+        is_fullscreen,
         proportion,
         bounds,
     }
@@ -188,6 +203,27 @@ mod tests {
         scratch.min_width = Some(100);
         scratch.max_width = Some(300);
 
+        // `open_maximized` is any-match for tiled windows only; a rule that
+        // also sets a width does not stop another rule from maximizing it.
+        let mut maximized = rule("video");
+        maximized.open_maximized = true;
+        maximized.default_window_width = Some(0.25);
+
+        let mut fullscreen = rule("video");
+        fullscreen.open_fullscreen = true;
+
+        let mut floating_fullscreen = rule("picture");
+        floating_fullscreen.floating = true;
+        floating_fullscreen.open_maximized = true;
+        floating_fullscreen.open_fullscreen = true;
+        floating_fullscreen.default_window_width = Some(0.25);
+
+        let mut scratch_fullscreen = rule("scratch");
+        scratch_fullscreen.scratchpad = true;
+        scratch_fullscreen.open_fullscreen = true;
+        scratch_fullscreen.open_maximized = true;
+        scratch_fullscreen.default_window_width = Some(0.25);
+
         let cases = vec![
             Case {
                 name: "first-match effects, any-match booleans",
@@ -207,6 +243,7 @@ mod tests {
                         workspace_idx: 2,
                     },
                     is_floating: true,
+                    is_fullscreen: false,
                     proportion: 0.25,
                     bounds: ContentBounds {
                         min_width: 100,
@@ -233,6 +270,7 @@ mod tests {
                         workspace_idx: 3,
                     },
                     is_floating: false,
+                    is_fullscreen: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
@@ -255,6 +293,7 @@ mod tests {
                         workspace_idx: 3,
                     },
                     is_floating: false,
+                    is_fullscreen: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
@@ -277,6 +316,7 @@ mod tests {
                         workspace_idx: 1,
                     },
                     is_floating: false,
+                    is_fullscreen: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
@@ -296,6 +336,7 @@ mod tests {
                 expected: WindowPlacement {
                     home: WindowHome::Scratchpad,
                     is_floating: true,
+                    is_fullscreen: false,
                     proportion: 0.25,
                     bounds: ContentBounds {
                         min_width: 100,
@@ -322,7 +363,74 @@ mod tests {
                         workspace_idx: 1,
                     },
                     is_floating: true,
+                    is_fullscreen: false,
                     proportion: Config::default().default_window_width,
+                    bounds: ContentBounds::default(),
+                },
+            },
+            Case {
+                name: "open_maximized and open_fullscreen are any-match",
+                rules: vec![maximized, fullscreen],
+                workspaces: vec![],
+                focused_output: 0,
+                focused_workspaces: [1, 2],
+                query: RuleQuery {
+                    app_id: Some("video"),
+                    title: None,
+                    has_parent: false,
+                    client_bounds: ContentBounds::default(),
+                },
+                expected: WindowPlacement {
+                    home: WindowHome::Workspace {
+                        output_idx: 0,
+                        workspace_idx: 1,
+                    },
+                    is_floating: false,
+                    is_fullscreen: true,
+                    proportion: 1.0,
+                    bounds: ContentBounds::default(),
+                },
+            },
+            Case {
+                name: "open_maximized is ignored for floating windows, fullscreen is honored",
+                rules: vec![floating_fullscreen],
+                workspaces: vec![],
+                focused_output: 0,
+                focused_workspaces: [1, 2],
+                query: RuleQuery {
+                    app_id: Some("picture"),
+                    title: None,
+                    has_parent: false,
+                    client_bounds: ContentBounds::default(),
+                },
+                expected: WindowPlacement {
+                    home: WindowHome::Workspace {
+                        output_idx: 0,
+                        workspace_idx: 1,
+                    },
+                    is_floating: true,
+                    is_fullscreen: true,
+                    proportion: 0.25,
+                    bounds: ContentBounds::default(),
+                },
+            },
+            Case {
+                name: "scratchpad ignores fullscreen and maximized",
+                rules: vec![scratch_fullscreen],
+                workspaces: vec![],
+                focused_output: 0,
+                focused_workspaces: [1, 2],
+                query: RuleQuery {
+                    app_id: Some("scratch"),
+                    title: None,
+                    has_parent: false,
+                    client_bounds: ContentBounds::default(),
+                },
+                expected: WindowPlacement {
+                    home: WindowHome::Scratchpad,
+                    is_floating: true,
+                    is_fullscreen: false,
+                    proportion: 0.25,
                     bounds: ContentBounds::default(),
                 },
             },

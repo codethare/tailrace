@@ -67,7 +67,16 @@ pub struct WindowGeom {
     /// Content size limits; the layout never gives the window a slot its
     /// content does not fit in.
     pub bounds: ContentBounds,
+    /// The window-manager fullscreen state: the window fills its output,
+    /// independent of its column and proportion.
     pub is_fullscreen: bool,
+    /// Compositor-side fullscreen handoff (`river_window_v1.fullscreen`).
+    /// Latched once requested for a globally focused fullscreen window, so
+    /// losing focus does not revoke it; clearing `is_fullscreen` sends
+    /// `exit_fullscreen` and clears it.
+    pub handoff_fullscreen: bool,
+    /// Last value sent with `inform_fullscreen`/`inform_not_fullscreen`.
+    pub sent_informed_fullscreen: Option<bool>,
     /// Fills the workspace area (niri's maximize-to-edges): the slot the window
     /// would occupy is unaffected, so its neighbours do not move.
     pub is_maximized_to_edges: bool,
@@ -111,6 +120,8 @@ impl WindowGeom {
             proportion,
             bounds: ContentBounds::default(),
             is_fullscreen: false,
+            handoff_fullscreen: false,
+            sent_informed_fullscreen: None,
             is_maximized_to_edges: false,
             is_floating: false,
             is_sticky: false,
@@ -141,6 +152,14 @@ impl WindowGeom {
         self.sent_visible = None;
         self.sent_border_focused = None;
         self.sent_border_width = None;
+    }
+
+    /// Forget the compositor-side fullscreen handoff and the client-visible
+    /// informed state. Used when an output change or a scratchpad role change
+    /// destroys the state those caches describe.
+    pub fn forget_fullscreen(&mut self) {
+        self.handoff_fullscreen = false;
+        self.sent_informed_fullscreen = None;
     }
 }
 
@@ -389,8 +408,9 @@ pub enum WorkspaceTarget {
 /// match. Title supports `*` (any run, including empty) and `?` (single char).
 ///
 /// The remaining fields are applied to matching windows when they are mapped.
-/// `floating` and `scratchpad` are any-match; for every other field, the first
-/// matching rule that sets it wins.
+/// `floating`, `scratchpad`, `open_fullscreen` and `open_maximized` are
+/// any-match; for every other field, the first matching rule that sets it
+/// wins.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WindowRule {
@@ -399,6 +419,14 @@ pub struct WindowRule {
     pub floating: bool,
     /// Stash the window at map time instead of opening it in a strip.
     pub scratchpad: bool,
+    /// Start the window fullscreen. Floating windows honour it; scratchpad
+    /// windows ignore it. The compositor handoff is delayed until the window
+    /// is globally focused.
+    pub open_fullscreen: bool,
+    /// Start the window as a full-width tiled column (`proportion = 1.0`).
+    /// Ignored for floating and scratchpad windows; it is not
+    /// maximize-to-edges.
+    pub open_maximized: bool,
     /// Workspace to open on.
     pub open_on_workspace: Option<WorkspaceTarget>,
     /// river output name (e.g. "HDMI-A-1") to open on.
@@ -752,10 +780,12 @@ mod tests {
             [[window_rules]]
             app_id = "footclient"
             floating = true
+            open_maximized = true
 
             [[window_rules]]
             title = "file-*"
             floating = true
+            open_fullscreen = true
             "#,
         )
         .unwrap();
@@ -776,7 +806,11 @@ mod tests {
         assert_eq!(config.pointer_bindings[0].button, Button::Left);
         assert_eq!(config.window_rules.len(), 2);
         assert!(config.window_rules[0].matches(Some("footclient"), None));
+        assert!(config.window_rules[0].open_maximized);
+        assert!(!config.window_rules[0].open_fullscreen);
         assert!(config.window_rules[1].matches(None, Some("file-a.txt")));
+        assert!(config.window_rules[1].open_fullscreen);
+        assert!(!config.window_rules[1].open_maximized);
     }
 
     #[test]

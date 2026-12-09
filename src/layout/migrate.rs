@@ -7,22 +7,13 @@
 use crate::types::{DetachedOutput, Window};
 use crate::wm::WindowManager;
 
-pub(super) fn exit_fullscreen_and_close_closing(wm: &mut WindowManager, output_idx: usize) {
-    let output_rect = wm.outputs[output_idx].rectangle;
+/// Close windows whose close was requested in this manage sequence. Fullscreen
+/// release is *not* done here: `snap_to_finish` reconciles every window's
+/// fullscreen state against the compositor latch, so only a window that left
+/// fullscreen is exited.
+pub(super) fn close_closing_windows(wm: &mut WindowManager, output_idx: usize) {
     for workspace in &mut wm.outputs[output_idx].workspace_list {
         for window in &mut workspace.window_list {
-            // Windows sitting at (or near) the fullscreen rect still hold
-            // compositor-side fullscreen; release it. Over-calling
-            // exit_fullscreen is a no-op, so bias toward calling.
-            let pos = window.geom.current;
-            let at_fullscreen_rect = window.geom.is_fullscreen
-                || ((pos.x - output_rect.x).abs() <= 4
-                    && (pos.y - output_rect.y).abs() <= 4
-                    && (pos.width - output_rect.width).abs() <= 4
-                    && (pos.height - output_rect.height).abs() <= 4);
-            if at_fullscreen_rect {
-                window.river_window.exit_fullscreen();
-            }
             if window.geom.is_closing {
                 window.river_window.close();
             }
@@ -49,6 +40,7 @@ pub(super) fn migrate_output_windows(
             for mut window in src_ws.window_list.drain(..) {
                 if window.geom.is_fullscreen {
                     window.river_window.exit_fullscreen();
+                    window.geom.forget_fullscreen();
                 }
                 window.geom.former_output_name = src_name.clone();
                 dst_ws.window_list.push(window);
@@ -116,6 +108,7 @@ pub(super) fn migrate_detached_into(
             for mut window in src_ws.window_list.drain(..) {
                 if window.geom.is_fullscreen {
                     window.river_window.exit_fullscreen();
+                    window.geom.forget_fullscreen();
                 }
                 if window.geom.former_output_name.is_none() {
                     window.geom.former_output_name = Some(key.to_string());
@@ -146,6 +139,12 @@ pub(super) fn migrate_windows_by_name(
     let mut removed_idxs: Vec<usize> = Vec::new();
     for (i, mut window) in src_list.into_iter().enumerate() {
         if window.geom.former_output_name.as_deref() == Some(dst_name) {
+            // The compositor-side fullscreen belonged to the old output; let
+            // the reconciliation pass hand it to the window's new output.
+            if window.geom.is_fullscreen {
+                window.river_window.exit_fullscreen();
+                window.geom.forget_fullscreen();
+            }
             window.geom.former_output_name = None;
             removed_idxs.push(i);
             moved.push(window);

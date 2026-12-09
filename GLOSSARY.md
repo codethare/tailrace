@@ -39,8 +39,12 @@ A window made to cover the workspace's usable area without changing its **Column
 _Avoid_: Maximized, fullscreen
 
 **Fullscreen**:
-A window handed to the compositor to fill its output, independent of its **Column** and **Proportion**.
+The window-manager state in which a window fills its output, independent of its **Column** and **Proportion**. A background fullscreen window reports the state but keeps the WM's own geometry until it is globally focused.
 _Avoid_: Maximized
+
+**Fullscreen handoff**:
+The compositor-side fullscreen state (`river_window_v1.fullscreen`) requested for the globally focused **Fullscreen** window; the compositor then owns its geometry and clipping. It is latched: losing focus does not revoke it, and clearing **Fullscreen** exits it.
+_Avoid_: Fullscreen state
 
 **Floating window**:
 A window outside the strip with its own position and size; it takes no space in the strip.

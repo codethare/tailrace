@@ -282,6 +282,7 @@ pub fn apply_borders(wm: &mut WindowManager, seats: &mut [SeatState]) {
             [loc.window_idx];
 
         window.river_window.exit_fullscreen();
+        window.geom.forget_fullscreen();
 
         let is_focused = idx == highlighted;
         layout::apply_window_border(&window.river_window, &mut window.geom, is_focused, &config);

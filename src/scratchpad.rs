@@ -112,6 +112,7 @@ fn reset_scratchpad_window(window: &mut Window) {
     window.is_scratchpad = true;
     window.geom.is_floating = true;
     window.geom.is_fullscreen = false;
+    window.geom.forget_fullscreen();
     window.geom.is_maximized_to_edges = false;
     window.geom.finish = None;
     window.geom.drag_origin = None;
@@ -331,6 +332,7 @@ pub(crate) fn hide_hidden(wm: &mut WindowManager) {
             continue;
         }
         window.river_window.exit_fullscreen();
+        window.geom.forget_fullscreen();
         window.river_window.hide();
         window.geom.sent_visible = Some(false);
     }

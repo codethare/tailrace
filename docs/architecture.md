@@ -55,8 +55,10 @@ with `render_finish`.
    comes from `proportion`, then clamps to the window's content bounds
    (`dimensions_hint`, overridden by `min_width`/`max_width` rules), so a client
    that cannot shrink keeps a wider column and its neighbours move over.
-   Fullscreen wins over everything: the focused one is handed to the compositor
-   (`river_window_v1.fullscreen`) which then owns its geometry and clipping.
+   Fullscreen wins over everything: the window fills its output in the WM,
+   and the compositor handoff (`river_window_v1.fullscreen`) is reconciled on
+   every pass once the window is globally focused, latched until the fullscreen
+   flag clears. A background fullscreen window keeps WM geometry.
    Maximize-to-edges covers `non_exclusive` without widening the slot, so its
    neighbours stay put underneath it.
 2. `layout::apply` handles pending windows, removed outputs (migrate or
@@ -67,7 +69,10 @@ with `render_finish`.
    screencast does not rescale), the zero-origin `set_content_clip_box` for
    the slot's content size (still sent while captured), `set_position`,
    `show`/`hide` and `set_clip_box` for the output edge, each deduplicated
-   against the `sent_*` caches on `WindowGeom`. `raise_floating_windows` then
+   against the `sent_*` caches on `WindowGeom`. Fullscreen handoff/informed
+   state is reconciled outside the geometry gate, deduplicated by its own
+   latch and cache, so a focus move that leaves geometry untouched still hands
+   off. `raise_floating_windows` then
    raises every float above the tiles, the focused float last, using
    `place_above` for all but the first.
 
