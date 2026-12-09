@@ -122,7 +122,9 @@ pub fn default_keybindings() -> Vec<Keybinding> {
             ]),
         ),
     ];
-    // Workspace numbers 1-10, focus and move.
+    // Default workspace positions 1-10, focus and move. Positions are not
+    // fixed slots: a number past the live list clamps to the trailing
+    // workspace, so these bindings keep working as the list grows or shrinks.
     for n in 1..=10usize {
         let key = if n == 10 { "0" } else { &n.to_string()[..] };
         v.push(kb(key, &["mod4"], A::FocusWorkspaceNumber(n)));

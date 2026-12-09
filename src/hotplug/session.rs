@@ -276,6 +276,10 @@ impl Session {
                     assert!(f < ws.window_list.len(), "ws {i}/{wi} focus {f} OOB");
                 }
             }
+            assert!(
+                crate::workspaces::tail_index(&out.workspace_list).is_some(),
+                "output {i} must end with an unnamed empty tail"
+            );
         }
         for (name, detached) in &wm.detached_outputs {
             assert!(
@@ -287,17 +291,29 @@ impl Session {
             );
         }
         let mut workspace_ids = std::collections::HashSet::new();
-        let workspaces = wm.outputs.iter().flat_map(|out| &out.workspace_list).chain(
-            wm.detached_outputs
-                .values()
-                .flat_map(|out| &out.workspace_list),
-        );
+        let mut workspace_names = std::collections::HashSet::new();
+        let workspaces = wm
+            .outputs
+            .iter()
+            .flat_map(|out| &out.workspace_list)
+            .chain(wm.workspace_pool.iter())
+            .chain(
+                wm.detached_outputs
+                    .values()
+                    .flat_map(|out| &out.workspace_list),
+            );
         for workspace in workspaces {
             assert!(
                 workspace_ids.insert(workspace.id),
                 "workspace identity {:?} is shared by two workspaces",
                 workspace.id
             );
+            if let Some(name) = &workspace.name {
+                assert!(
+                    workspace_names.insert(name.clone()),
+                    "workspace name {name:?} is bound to two workspaces"
+                );
+            }
         }
     }
 }

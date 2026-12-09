@@ -34,6 +34,11 @@ fn clear_layout_anchors(workspaces: &mut [Workspace]) {
 /// Recompute layout targets for every output/workspace. Pure state
 /// computation; no protocol requests.
 pub fn update(wm: &mut WindowManager) {
+    // Declared names exist eagerly; pruning and the trailing empty workspace
+    // are invariants of every pass, before any geometry is computed.
+    wm.reconcile_workspace_declarations();
+    wm.settle_workspaces();
+
     // Virtual overview: enter() already assigned grid finishes; skip the
     // regular per-workspace layouts so they can't clobber them.
     if wm.overview_state.is_some() {
@@ -46,8 +51,10 @@ pub fn update(wm: &mut WindowManager) {
     }
 
     // Sticky windows follow the focused workspace; before the layout so they
-    // are placed on their new workspace in the same pass.
+    // are placed on their new workspace in the same pass. Pulling them can
+    // consume the target tail and empty the source, so settle again.
     wm.pull_sticky_windows();
+    wm.settle_workspaces();
 
     let config = wm.config.clone();
     for output in wm.outputs.iter_mut() {
@@ -308,7 +315,7 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             if src_idx == dst_idx || wm.outputs[src_idx].is_removed {
                 continue;
             }
-            for ws_idx in 0..10 {
+            for ws_idx in 0..wm.outputs[src_idx].workspace_list.len() {
                 restored_any |= migrate_windows_by_name(wm, src_idx, dst_idx, ws_idx, &dst_name);
             }
         }

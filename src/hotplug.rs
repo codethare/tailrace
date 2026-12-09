@@ -175,3 +175,4 @@ mod rules;
 mod scratchpad;
 mod seats;
 mod windows;
+mod workspaces;

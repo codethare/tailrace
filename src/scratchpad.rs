@@ -166,12 +166,18 @@ fn show_at_focused_workspace(
     place_floating(&mut window, non_exclusive, &config);
 
     let identifier = window.identifier.clone();
+    let workspace_was_tail =
+        crate::workspaces::is_tail(&wm.outputs[output_idx].workspace_list[workspace_idx])
+            && workspace_idx + 1 == wm.outputs[output_idx].workspace_list.len();
     let workspace = wm
         .workspace_mut(output_idx, workspace_idx)
         .expect("focused workspace exists");
     let window_idx = workspace.window_list.len();
     workspace.window_list.push(window);
     workspace.focused_window_idx = Some(window_idx);
+    if workspace_was_tail {
+        wm.ensure_tail(output_idx);
+    }
     wm.scratchpad_prior_focus = prior_focus;
     if let Some(id) = identifier {
         wm.mru_promote(&id);

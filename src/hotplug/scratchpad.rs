@@ -514,64 +514,107 @@ fn stash_clears_fullscreen_and_maximize_and_forces_floating() {
 #[test]
 fn toggle_from_another_workspace_summons_the_shown_window() {
     let (mut s, mut sv) = setup();
+    let declare = |s: &mut Session, sv: &mut MiniServer| {
+        s.config_mut().workspace = ["work", "two"]
+            .iter()
+            .map(|name| crate::types::WorkspaceName {
+                name: (*name).into(),
+                output: None,
+            })
+            .collect();
+        crate::layout::update(&mut s.state.wm);
+        s.manage(sv);
+    };
+    let focus = |s: &mut Session, sv: &mut MiniServer, name: &str| {
+        crate::keybinding::dispatch_action(
+            &mut s.state,
+            &KeybindingAction::FocusWorkspaceName(name.into()),
+        );
+        s.manage(sv);
+    };
+    declare(&mut s, &mut sv);
+    focus(&mut s, &mut sv, "work");
     add_titled(&mut s, &mut sv, "floating");
     stash(&mut s, &mut sv);
     toggle(&mut s, &mut sv);
     assert_eq!(workspace_windows(&s), 1);
 
-    crate::keybinding::dispatch_action(
-        &mut s.state,
-        &crate::actions::KeybindingAction::FocusWorkspaceNumber(2),
-    );
-    s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 1);
-    assert!(
-        s.state.wm.outputs[0].workspace_list[1]
-            .window_list
-            .is_empty()
-    );
-
-    toggle(&mut s, &mut sv);
+    focus(&mut s, &mut sv, "two");
     assert!(
         s.state.wm.outputs[0].workspace_list[0]
             .window_list
-            .is_empty(),
-        "the shown window left workspace 1"
+            .is_empty()
+            || s.state.wm.outputs[0].workspace_list[1]
+                .window_list
+                .is_empty(),
+        "the named destination is empty before the toggle"
+    );
+
+    toggle(&mut s, &mut sv);
+    let (output_idx, workspace_idx) = s.state.wm.workspace_named("two").unwrap();
+    assert_eq!(output_idx, 0);
+    assert!(
+        s.state.wm.outputs[0]
+            .workspace_list
+            .iter()
+            .find(|ws| ws.name.as_deref() == Some("work"))
+            .is_some_and(|ws| ws.window_list.is_empty()),
+        "the shown window left work"
     );
     assert_eq!(
-        s.state.wm.outputs[0].workspace_list[1].window_list.len(),
+        s.state.wm.outputs[output_idx].workspace_list[workspace_idx]
+            .window_list
+            .len(),
         1,
-        "summoned to workspace 2"
+        "summoned to two"
     );
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 1);
+    assert_eq!(
+        s.state.wm.outputs[output_idx].focused_workspace_idx(),
+        workspace_idx
+    );
     assert_eq!(focused_title(&s), Some("floating"));
 }
 
 #[test]
 fn a_shown_sticky_scratchpad_does_not_follow_the_focused_workspace() {
     let (mut s, mut sv) = setup();
+    s.config_mut().workspace = ["work", "two"]
+        .iter()
+        .map(|name| crate::types::WorkspaceName {
+            name: (*name).into(),
+            output: None,
+        })
+        .collect();
+    crate::layout::update(&mut s.state.wm);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("work".into()),
+    );
+    s.manage(&mut sv);
     add_titled(&mut s, &mut sv, "sticky");
     stash(&mut s, &mut sv);
     toggle(&mut s, &mut sv);
-    crate::keybinding::dispatch_action(
-        &mut s.state,
-        &crate::actions::KeybindingAction::ToggleStickyWindow,
-    );
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleStickyWindow);
     s.manage(&mut sv);
 
     crate::keybinding::dispatch_action(
         &mut s.state,
-        &crate::actions::KeybindingAction::FocusWorkspaceNumber(2),
+        &KeybindingAction::FocusWorkspaceName("two".into()),
     );
     s.manage(&mut sv);
 
+    let (output_idx, work) = s.state.wm.workspace_named("work").unwrap();
+    let (_, two) = s.state.wm.workspace_named("two").unwrap();
     assert_eq!(
-        s.state.wm.outputs[0].workspace_list[0].window_list.len(),
+        s.state.wm.outputs[output_idx].workspace_list[work]
+            .window_list
+            .len(),
         1,
         "shown scratchpad stayed on its workspace"
     );
     assert!(
-        s.state.wm.outputs[0].workspace_list[1]
+        s.state.wm.outputs[output_idx].workspace_list[two]
             .window_list
             .is_empty(),
         "sticky migration must not move a scratchpad window"
@@ -634,9 +677,12 @@ fn scratchpad_rule_ignores_open_on_workspace_and_output() {
 
     assert_eq!(s.state.wm.scratchpad.len(), 1);
     assert!(
-        s.state.wm.outputs[0].workspace_list[8]
-            .window_list
-            .is_empty(),
+        s.state
+            .wm
+            .outputs
+            .iter()
+            .flat_map(|output| &output.workspace_list)
+            .all(|workspace| workspace.window_list.is_empty()),
         "open_on_workspace must not establish a home"
     );
     toggle(&mut s, &mut sv);

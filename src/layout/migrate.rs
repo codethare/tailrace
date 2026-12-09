@@ -33,10 +33,17 @@ pub(super) fn migrate_output_windows(
     let mut src_workspaces = std::mem::take(&mut wm.outputs[removed_idx].workspace_list);
     {
         let target = &mut wm.outputs[survivor_idx];
-        for (src_ws, dst_ws) in src_workspaces
-            .iter_mut()
-            .zip(target.workspace_list.iter_mut())
-        {
+        let target_len = target.workspace_list.len();
+        for (src_idx, src_ws) in src_workspaces.iter_mut().enumerate() {
+            if src_ws.window_list.is_empty() || target_len == 0 {
+                continue;
+            }
+            // Dynamic lists need not line up index-for-index; windows from a
+            // source position past the survivor's list land on its last
+            // workspace (the tail) so nothing is dropped. Output hotplug's
+            // full merge rules are a later ticket.
+            let dst_idx = src_idx.min(target_len - 1);
+            let dst_ws = &mut target.workspace_list[dst_idx];
             for mut window in src_ws.window_list.drain(..) {
                 if window.geom.is_fullscreen {
                     window.river_window.exit_fullscreen();
@@ -100,11 +107,13 @@ pub(super) fn migrate_detached_into(
     let mut detached = detached;
     {
         let target = &mut wm.outputs[target_idx];
-        for (src_ws, dst_ws) in detached
-            .workspace_list
-            .iter_mut()
-            .zip(target.workspace_list.iter_mut())
-        {
+        let target_len = target.workspace_list.len();
+        for (src_idx, src_ws) in detached.workspace_list.iter_mut().enumerate() {
+            if src_ws.window_list.is_empty() || target_len == 0 {
+                continue;
+            }
+            let dst_idx = src_idx.min(target_len - 1);
+            let dst_ws = &mut target.workspace_list[dst_idx];
             for mut window in src_ws.window_list.drain(..) {
                 if window.geom.is_fullscreen {
                     window.river_window.exit_fullscreen();

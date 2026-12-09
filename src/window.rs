@@ -12,6 +12,7 @@ use crate::river::river_window_v1::{self, RiverWindowV1};
 use crate::rules::{self, RuleQuery, WindowHome};
 use crate::types::{ContentBounds, PendingWindow, Status, Window, WindowGeom};
 use crate::wm::WindowManager;
+use crate::workspaces;
 
 /// Handle a river_window_v1 event. Returns true when a manage sequence
 /// should be requested.
@@ -156,7 +157,7 @@ pub fn window_event(
     }
 
     for output_idx in 0..state.wm.outputs.len() {
-        for workspace_idx in 0..10 {
+        for workspace_idx in 0..state.wm.outputs[output_idx].workspace_list.len() {
             if state
                 .wm
                 .workspace(output_idx, workspace_idx)
@@ -394,6 +395,10 @@ fn add_window(
     qh: &QueueHandle<AppData>,
 ) {
     let config = wm.config.clone();
+    // A rule may name a workspace that `[[workspace]]` declares but that no
+    // path has created yet (the config was changed by a test or before the
+    // first output); names exist eagerly, so create it before resolving.
+    wm.reconcile_workspace_declarations();
     let placement = rules::resolve(
         &config,
         RuleQuery {
@@ -408,16 +413,17 @@ fn add_window(
                 .iter()
                 .position(|output| output.name.as_deref() == Some(name))
         },
-        |idx| wm.outputs[idx].focused_workspace_idx(),
     );
-    let (output_idx, workspace_idx) = match placement.home {
-        WindowHome::Workspace {
-            output_idx,
-            workspace_idx,
-        } => (output_idx, Some(workspace_idx)),
-        // A hidden window has no home; its eventual floating rectangle still
-        // starts on the focused output.
+    let (output_idx, workspace_idx) = match &placement.home {
         WindowHome::Scratchpad => (focused_output_idx, None),
+        WindowHome::Workspace { output_idx, target } => {
+            // A name resolves to its `WorkspaceId` wherever it lives; a
+            // number clamps to the trailing empty workspace.
+            let (output_idx, workspace_idx) = wm
+                .resolve_workspace_target(*output_idx, target.as_ref())
+                .unwrap_or((*output_idx, 0));
+            (output_idx, Some(workspace_idx))
+        }
     };
 
     let output = &wm.outputs[output_idx];
@@ -457,6 +463,13 @@ fn add_window(
         return;
     };
 
+    let workspace_was_tail =
+        workspaces::is_tail(&wm.outputs[output_idx].workspace_list[workspace_idx])
+            && workspace_idx + 1 == wm.outputs[output_idx].workspace_list.len();
+    let unnamed = wm.outputs[output_idx].workspace_list[workspace_idx]
+        .name
+        .is_none();
+    let output_name = wm.outputs[output_idx].name.clone();
     let workspace = &mut wm.outputs[output_idx].workspace_list[workspace_idx];
 
     // A new window landing here means the user is actively using this
@@ -469,6 +482,15 @@ fn add_window(
     let window_idx = workspace.focused_window_idx.map_or(0, |idx| idx + 1);
     workspace.window_list.insert(window_idx, window);
     workspace.focused_window_idx = Some(window_idx);
+
+    // Unnamed workspaces follow the output where they are used; a consumed
+    // tail grows a fresh one so there is always a place for the next window.
+    if unnamed {
+        workspace.home_output = output_name;
+    }
+    if workspace_was_tail {
+        wm.ensure_tail(output_idx);
+    }
 }
 
 impl Dispatch<RiverWindowV1, ()> for AppData {

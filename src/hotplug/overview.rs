@@ -144,17 +144,30 @@ fn cancel_restores_the_home_workspace_identity_after_a_reorder() {
     s.manage(&mut sv);
     s.add_window(&mut sv);
     s.manage(&mut sv);
-
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(5));
+    s.config_mut().workspace = ["one", "two", "three", "four", "five"]
+        .iter()
+        .map(|name| crate::types::WorkspaceName {
+            name: (*name).into(),
+            output: None,
+        })
+        .collect();
+    crate::layout::update(&mut s.state.wm);
     s.manage(&mut sv);
-    let target = s.state.wm.outputs[0].workspace_list[4].id;
+
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("five".into()),
+    );
+    s.manage(&mut sv);
+    let (_, target_idx) = s.state.wm.workspace_named("five").unwrap();
+    let target = s.state.wm.outputs[0].workspace_list[target_idx].id;
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::EnterOverview);
     s.manage(&mut sv);
     assert_eq!(entry_count(&s), 1);
 
-    // A reorder moves the home workspace from position 5 to position 1.
-    s.state.wm.outputs[0].workspace_list.rotate_left(4);
+    // A reorder moves the home workspace to the front of the list.
+    s.state.wm.outputs[0].workspace_list.rotate_left(target_idx);
 
     press(&mut s, &mut sv, KeybindingAction::OverviewCancel);
     s.manage(&mut sv);

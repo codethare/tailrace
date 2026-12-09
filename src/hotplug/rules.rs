@@ -121,8 +121,12 @@ fn a_rule_opens_the_window_on_its_workspace() {
     s.manage(&mut sv);
 
     let workspaces = &s.state.wm.outputs[0].workspace_list;
-    assert_eq!(workspaces[0].window_list.len(), 0, "not on the focused one");
-    assert_eq!(workspaces[2].window_list.len(), 1, "on workspace 3");
+    assert_eq!(workspaces[0].window_list.len(), 1, "on the tail workspace");
+    assert_eq!(
+        workspaces[1].window_list.len(),
+        0,
+        "a fresh tail follows the used one"
+    );
 }
 
 /// A rule can pin a window to a named output. Output B is added first so the
@@ -203,7 +207,6 @@ fn a_rule_opens_the_window_on_a_named_workspace() {
     let (mut s, mut sv) = scene(vec![pinning]);
     s.config_mut().workspace = vec![WorkspaceName {
         name: "chat".into(),
-        slot: 4,
         output: None,
     }];
 
@@ -213,8 +216,13 @@ fn a_rule_opens_the_window_on_a_named_workspace() {
     s.manage(&mut sv);
 
     let workspaces = &s.state.wm.outputs[0].workspace_list;
-    assert_eq!(workspaces[3].window_list.len(), 1, "on slot 4");
-    assert_eq!(workspaces[0].window_list.len(), 0, "not the focused one");
+    assert_eq!(
+        workspaces[0].name.as_deref(),
+        Some("chat"),
+        "the name is created eagerly before the tail"
+    );
+    assert_eq!(workspaces[0].window_list.len(), 1, "on the named workspace");
+    assert_eq!(workspaces[1].window_list.len(), 0, "not the focused tail");
 }
 
 /// A named workspace carries its output, so a rule that only names a workspace
@@ -228,7 +236,6 @@ fn a_named_workspace_pins_its_output() {
     s.manage(&mut sv);
     s.config_mut().workspace = vec![WorkspaceName {
         name: "chat".into(),
-        slot: 2,
         output: Some("B".into()),
     }];
 
@@ -237,7 +244,7 @@ fn a_named_workspace_pins_its_output() {
     s.map_window(&mut sv, &win);
     s.manage(&mut sv);
 
-    assert_eq!(s.state.wm.outputs[1].workspace_list[1].window_list.len(), 1);
+    assert_eq!(s.state.wm.outputs[1].workspace_list[0].window_list.len(), 1);
     assert_eq!(s.state.wm.outputs[0].workspace_list[0].window_list.len(), 0);
 }
 

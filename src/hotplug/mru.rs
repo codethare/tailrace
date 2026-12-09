@@ -70,23 +70,30 @@ fn the_mru_list_is_focus_order() {
 #[test]
 fn focus_window_last_crosses_workspaces() {
     let (mut s, mut sv, _windows) = scene(1);
+    s.config_mut().workspace = vec![crate::types::WorkspaceName {
+        name: "two".into(),
+        output: None,
+    }];
+    crate::layout::update(&mut s.state.wm);
     dispatch(
         &mut s,
         &mut sv,
         KeybindingAction::MoveWindowToWorkspaceNumber(2),
     );
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 1);
+    let (_, two) = s.state.wm.workspace_named("two").unwrap();
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), two);
 
-    // A second window on workspace 1 takes the focus, and the MRU remembers
-    // the window on workspace 2.
+    // A second window on the focused named workspace takes the focus, and the
+    // MRU remembers the older window.
     window(&mut s, &mut sv, "second");
     assert_eq!(mru(&s), vec!["second", "id-0"]);
 
     dispatch(&mut s, &mut sv, KeybindingAction::FocusWindowLast);
     assert_eq!(focused_id(&s), Some("id-0".to_string()));
+    let (_, two) = s.state.wm.workspace_named("two").unwrap();
     assert_eq!(
         s.state.wm.outputs[0].focused_workspace_idx(),
-        1,
+        two,
         "focus follows the window to its workspace"
     );
     assert_eq!(mru(&s), vec!["id-0", "second"], "and it becomes the front");

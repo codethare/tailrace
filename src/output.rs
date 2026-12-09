@@ -40,7 +40,7 @@ pub fn add(
         layer_shell.map(|layer_shell| layer_shell.get_output(&river_output, qh, ()));
 
     let had_previous_output = !wm.outputs.is_empty();
-    let workspace_list = wm.new_workspaces();
+    let workspace_list = wm.new_output_workspaces();
     let focused_workspace = workspace_list[0].id;
     wm.outputs.push(Output {
         river_output,
@@ -179,7 +179,15 @@ pub fn wl_output_event(
     else {
         return false;
     };
-    output.name = Some(name);
+    output.name = Some(name.clone());
+    // A workspace created before the compositor announced the output name
+    // (the initial tail, or a declaration without a preferred output) adopts
+    // it as home now that the name is known.
+    for workspace in &mut output.workspace_list {
+        if workspace.home_output.is_none() {
+            workspace.home_output = Some(name.clone());
+        }
+    }
     // Ensure the next manage sequence runs so layout::apply can restore any
     // workspaces or windows keyed to this output name.
     wm.status = Status::Layout;

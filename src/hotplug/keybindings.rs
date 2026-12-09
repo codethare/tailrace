@@ -103,7 +103,6 @@ fn scene() -> (Session, MiniServer) {
     // A declared name for the actions that refer to one.
     s.config_mut().workspace = vec![crate::types::WorkspaceName {
         name: "chat".into(),
-        slot: 3,
         output: None,
     }];
     s.check_consistent();
@@ -112,6 +111,20 @@ fn scene() -> (Session, MiniServer) {
 
 fn focused_window(s: &Session) -> &crate::types::Window {
     s.state.wm.focused_window().expect("a window is focused")
+}
+
+/// Declare named workspaces and run the pass that creates them, so a test can
+/// use stable identities instead of fixed positions.
+fn declare_workspaces(s: &mut Session, sv: &mut MiniServer, names: &[&str]) {
+    s.config_mut().workspace = names
+        .iter()
+        .map(|name| crate::types::WorkspaceName {
+            name: (*name).into(),
+            output: None,
+        })
+        .collect();
+    crate::layout::update(&mut s.state.wm);
+    s.manage(sv);
 }
 
 fn layout_binding(
@@ -365,7 +378,11 @@ fn focus_workspace_number_and_previous() {
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(3));
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx(), 2);
+    assert_eq!(
+        s.state.wm.outputs[output].focused_workspace_idx(),
+        1,
+        "a number past the list clamps to the trailing workspace"
+    );
     let previous = s
         .state
         .wm
@@ -393,26 +410,33 @@ fn focus_workspace_number_and_previous() {
 #[test]
 fn previous_workspace_survives_a_workspace_reorder() {
     let (mut s, mut sv) = scene();
-    let output = s.state.wm.focused_output_idx.unwrap();
-    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx(), 0);
+    declare_workspaces(&mut s, &mut sv, &["one", "two"]);
 
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(3));
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("two".into()),
+    );
     s.manage(&mut sv);
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(1));
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("one".into()),
+    );
     s.manage(&mut sv);
 
-    let target = s.state.wm.outputs[output].workspace_list[2].id;
+    let (target_output, target_idx) = s.state.wm.workspace_named("two").unwrap();
+    let target = s.state.wm.outputs[target_output].workspace_list[target_idx].id;
 
-    // A reorder moves workspace 3 (the previous one) to the front and the
-    // focused workspace 1 to the end. Nothing else changes.
-    s.state.wm.outputs[output].workspace_list.rotate_left(2);
+    // A reorder moves the remembered named workspace to the front.
+    s.state.wm.outputs[target_output]
+        .workspace_list
+        .rotate_left(target_idx);
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspacePrevious);
     s.manage(&mut sv);
 
-    let focused = s.state.wm.outputs[output].focused_workspace_idx();
+    let focused = s.state.wm.outputs[target_output].focused_workspace_idx();
     assert_eq!(
-        s.state.wm.outputs[output].workspace_list[focused].id, target,
+        s.state.wm.outputs[target_output].workspace_list[focused].id, target,
         "FocusWorkspacePrevious must follow the remembered workspace, not its old index"
     );
     s.check_consistent();
@@ -421,7 +445,13 @@ fn previous_workspace_survives_a_workspace_reorder() {
 #[test]
 fn move_window_to_workspace_number_moves_it() {
     let (mut s, mut sv) = scene();
-    let output = s.state.wm.focused_output_idx.unwrap();
+    // The scene focuses B; a preferred output keeps the named workspace there.
+    s.config_mut().workspace = vec![crate::types::WorkspaceName {
+        name: "two".into(),
+        output: Some("B".into()),
+    }];
+    crate::layout::update(&mut s.state.wm);
+    let (output, _) = s.state.wm.workspace_named("two").unwrap();
     assert_eq!(
         s.state.wm.outputs[output].workspace_list[0]
             .window_list
@@ -434,9 +464,19 @@ fn move_window_to_workspace_number_moves_it() {
         &KeybindingAction::MoveWindowToWorkspaceNumber(2),
     );
     s.manage(&mut sv);
-    let workspaces = &s.state.wm.outputs[output].workspace_list;
-    assert_eq!(workspaces[0].window_list.len(), 0, "left the old workspace");
-    assert_eq!(workspaces[1].window_list.len(), 1, "landed on workspace 2");
+    let (output, two_idx_now) = s.state.wm.workspace_named("two").unwrap();
+    assert_eq!(
+        s.state.wm.outputs[output].workspace_list[two_idx_now]
+            .window_list
+            .len(),
+        1,
+        "landed on the named workspace at position 2"
+    );
+    assert_eq!(
+        s.state.wm.outputs[output].focused_workspace_idx(),
+        two_idx_now,
+        "focus followed the moved window"
+    );
     s.check_consistent();
 }
 
@@ -868,42 +908,70 @@ fn sticky_window_follows_the_focused_workspace() {
     s.manage(&mut sv);
     s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
     s.manage(&mut sv);
+    declare_workspaces(&mut s, &mut sv, &["work", "two", "three"]);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("work".into()),
+    );
+    s.manage(&mut sv);
     s.add_window(&mut sv);
     s.manage(&mut sv);
 
-    fn ws(s: &Session, idx: usize) -> &crate::types::Workspace {
-        &s.state.wm.outputs[0].workspace_list[idx]
+    fn ws<'a>(s: &'a Session, name: &str) -> &'a crate::types::Workspace {
+        let (output_idx, workspace_idx) = s.state.wm.workspace_named(name).unwrap();
+        &s.state.wm.outputs[output_idx].workspace_list[workspace_idx]
     }
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleStickyWindow);
     s.manage(&mut sv);
     assert!(focused_window(&s).geom.is_sticky);
 
-    // The focused window is sticky: switching to the empty workspace 2 brings
-    // it along and keeps the focus on it.
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(2));
+    // The focused window is sticky: switching to an empty named workspace
+    // brings it along and keeps the focus on it.
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("two".into()),
+    );
     s.manage(&mut sv);
-    assert!(ws(&s, 0).window_list.is_empty(), "left workspace 1");
-    assert_eq!(ws(&s, 1).window_list.len(), 1, "arrived on workspace 2");
-    assert_eq!(ws(&s, 1).focused_window_idx, Some(0), "kept the focus");
+    assert!(ws(&s, "work").window_list.is_empty(), "left work");
+    assert_eq!(ws(&s, "two").window_list.len(), 1, "arrived on two");
+    assert_eq!(ws(&s, "two").focused_window_idx, Some(0), "kept the focus");
     s.check_consistent();
 
-    // Switching back to the now empty workspace 1 brings it home again.
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(1));
+    // Switching back to the now empty named workspace brings it home again.
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("work".into()),
+    );
     s.manage(&mut sv);
-    assert_eq!(ws(&s, 0).window_list.len(), 1, "returned to workspace 1");
-    assert_eq!(ws(&s, 0).focused_window_idx, Some(0), "kept the focus");
+    assert_eq!(ws(&s, "work").window_list.len(), 1, "returned to work");
+    assert_eq!(ws(&s, "work").focused_window_idx, Some(0), "kept the focus");
     s.check_consistent();
 
-    // A non-sticky window on workspace 1 takes the focus; switching to the
-    // empty workspace 3 brings the sticky one along but leaves no focus there.
+    // A non-sticky window on work takes the focus; switching to the empty
+    // named workspace three brings the sticky one along but leaves no focus.
     s.add_window(&mut sv);
     s.manage(&mut sv);
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(3));
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("three".into()),
+    );
     s.manage(&mut sv);
-    assert_eq!(ws(&s, 2).window_list.len(), 1, "the sticky window followed");
-    assert_eq!(ws(&s, 2).focused_window_idx, None, "must not steal focus");
-    assert_eq!(ws(&s, 0).window_list.len(), 1, "the other window stayed");
+    assert_eq!(
+        ws(&s, "three").window_list.len(),
+        1,
+        "the sticky window followed"
+    );
+    assert_eq!(
+        ws(&s, "three").focused_window_idx,
+        None,
+        "must not steal focus"
+    );
+    assert_eq!(
+        ws(&s, "work").window_list.len(),
+        1,
+        "the other window stayed"
+    );
     s.check_consistent();
 }
 
@@ -916,43 +984,65 @@ fn unsticking_leaves_the_window_in_place() {
     s.manage(&mut sv);
     s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
     s.manage(&mut sv);
+    declare_workspaces(&mut s, &mut sv, &["work", "two", "three"]);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("work".into()),
+    );
+    s.manage(&mut sv);
     s.add_window(&mut sv);
     s.manage(&mut sv);
 
+    fn ws<'a>(s: &'a Session, name: &str) -> &'a crate::types::Workspace {
+        let (output_idx, workspace_idx) = s.state.wm.workspace_named(name).unwrap();
+        &s.state.wm.outputs[output_idx].workspace_list[workspace_idx]
+    }
+
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleStickyWindow);
     s.manage(&mut sv);
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(2));
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("two".into()),
+    );
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[0].workspace_list[1].window_list.len(), 1);
+    assert_eq!(ws(&s, "two").window_list.len(), 1);
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleStickyWindow);
     s.manage(&mut sv);
     assert!(!focused_window(&s).geom.is_sticky);
 
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(3));
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("three".into()),
+    );
     s.manage(&mut sv);
     assert_eq!(
-        s.state.wm.outputs[0].workspace_list[1].window_list.len(),
+        ws(&s, "two").window_list.len(),
         1,
-        "the unmarked window stays on workspace 2"
+        "the unmarked window stays on two"
     );
     assert!(
-        s.state.wm.outputs[0].workspace_list[2]
-            .window_list
-            .is_empty()
+        ws(&s, "three").window_list.is_empty(),
+        "the unmarked window does not follow"
     );
     s.check_consistent();
 }
 
-/// Two sticky windows on workspace 1 plus a non-sticky one that holds the
-/// focus; switching to the empty workspace 2 pulls the two sticky windows over
-/// without moving the focus with them. That leaves a workspace with windows
-/// and no focused window — the state the direction keys must still handle.
+/// Two sticky windows on `work` plus a non-sticky one that holds the focus;
+/// switching to the empty named workspace `two` pulls the two sticky windows
+/// over without moving the focus with them. That leaves a workspace with
+/// windows and no focused window — the state the direction keys must handle.
 fn no_focus_workspace() -> (Session, MiniServer) {
     let (mut s, mut sv) = build();
     s.add_seat(&mut sv);
     s.manage(&mut sv);
     s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    declare_workspaces(&mut s, &mut sv, &["work", "two"]);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("work".into()),
+    );
     s.manage(&mut sv);
     for _ in 0..3 {
         s.add_window(&mut sv);
@@ -960,17 +1050,30 @@ fn no_focus_workspace() -> (Session, MiniServer) {
     }
     // The first two are sticky, the third keeps the focus.
     for idx in 0..2 {
-        s.state.wm.outputs[0].workspace_list[0].focused_window_idx = Some(idx);
+        let (output_idx, workspace_idx) = s.state.wm.workspace_named("work").unwrap();
+        s.state.wm.outputs[output_idx].workspace_list[workspace_idx].focused_window_idx = Some(idx);
         crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleStickyWindow);
         s.manage(&mut sv);
     }
-    s.state.wm.outputs[0].workspace_list[0].focused_window_idx = Some(2);
-    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(2));
+    {
+        let (output_idx, workspace_idx) = s.state.wm.workspace_named("work").unwrap();
+        s.state.wm.outputs[output_idx].workspace_list[workspace_idx].focused_window_idx = Some(2);
+    }
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &KeybindingAction::FocusWorkspaceName("two".into()),
+    );
     s.manage(&mut sv);
 
-    assert_eq!(s.state.wm.outputs[0].workspace_list[1].window_list.len(), 2);
+    let (output_idx, workspace_idx) = s.state.wm.workspace_named("two").unwrap();
     assert_eq!(
-        s.state.wm.outputs[0].workspace_list[1].focused_window_idx, None,
+        s.state.wm.outputs[output_idx].workspace_list[workspace_idx]
+            .window_list
+            .len(),
+        2
+    );
+    assert_eq!(
+        s.state.wm.outputs[output_idx].workspace_list[workspace_idx].focused_window_idx, None,
         "test setup must leave the workspace with no focus"
     );
     (s, sv)
@@ -980,7 +1083,10 @@ fn no_focus_workspace() -> (Session, MiniServer) {
 /// each direction key enters the strip from the end it points at.
 #[test]
 fn direction_keys_enter_a_workspace_with_no_focus() {
-    let focus = |s: &Session| s.state.wm.outputs[0].workspace_list[1].focused_window_idx;
+    let focus = |s: &Session| {
+        let (output_idx, workspace_idx) = s.state.wm.workspace_named("two").unwrap();
+        s.state.wm.outputs[output_idx].workspace_list[workspace_idx].focused_window_idx
+    };
 
     let (mut s, mut sv) = no_focus_workspace();
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWindowLeft);
@@ -1151,8 +1257,8 @@ fn focus_output_next_and_previous_cycle_the_monitors() {
     assert_eq!(s.state.wm.focused_output_idx, Some(0));
 }
 
-/// Moving a workspace to another output exchanges the two slots and follows
-/// the workspace, so the windows travel with it.
+/// Moving a workspace to another output exchanges the two focused workspaces
+/// and follows the workspace, so the windows travel with it.
 #[test]
 fn move_workspace_to_output_swaps_with_the_target() {
     let (mut s, mut sv) = scene();
@@ -1179,9 +1285,9 @@ fn move_workspace_to_output_swaps_with_the_target() {
 }
 
 /// `focus_workspace_name` and `move_window_to_workspace_name` resolve through
-/// `[[workspace]]`; the scene declares "chat" on slot 3.
+/// `[[workspace]]`; the scene declares "chat".
 #[test]
-fn named_workspace_actions_resolve_the_slot() {
+fn named_workspace_actions_resolve_the_name() {
     let (mut s, mut sv) = scene();
     dispatch(&mut s, &mut sv, KeybindingAction::FocusOutputLeft);
     let before = s.state.wm.outputs[0].workspace_list[0].window_list.len();
@@ -1191,8 +1297,16 @@ fn named_workspace_actions_resolve_the_slot() {
         &mut sv,
         KeybindingAction::MoveWindowToWorkspaceName("chat".into()),
     );
+    let chat = s
+        .state
+        .wm
+        .workspace_named("chat")
+        .expect("the named workspace exists");
+    assert_eq!(chat.0, 0);
     assert_eq!(
-        s.state.wm.outputs[0].workspace_list[2].window_list.len(),
+        s.state.wm.outputs[chat.0].workspace_list[chat.1]
+            .window_list
+            .len(),
         1,
         "the window landed on the named workspace"
     );
@@ -1207,6 +1321,7 @@ fn named_workspace_actions_resolve_the_slot() {
         &mut sv,
         KeybindingAction::FocusWorkspaceName("chat".into()),
     );
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 2);
+    let chat = s.state.wm.workspace_named("chat").unwrap();
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), chat.1);
     s.check_consistent();
 }
