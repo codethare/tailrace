@@ -74,6 +74,22 @@ fn parse(content: &str) -> Result<Config, toml::de::Error> {
         if let Some(width) = rule.default_window_width {
             validate_tiled_width(&format!("window_rules[{idx}].default_window_width"), width)?;
         }
+        // Zero means "no bound", as in river's dimensions hint; a negative
+        // bound is a typo and would make the layout arithmetic meaningless.
+        if let Some(min) = rule.min_width
+            && min < 0
+        {
+            return Err(toml::de::Error::custom(format!(
+                "window_rules[{idx}].min_width = {min} must not be negative"
+            )));
+        }
+        if let Some(max) = rule.max_width
+            && max < 0
+        {
+            return Err(toml::de::Error::custom(format!(
+                "window_rules[{idx}].max_width = {max} must not be negative"
+            )));
+        }
         // A minimum wider than the maximum cannot be honoured: the layout lets
         // the minimum win, so the maximum would be silently ignored.
         if let (Some(min), Some(max)) = (rule.min_width, rule.max_width)
@@ -321,6 +337,26 @@ mod tests {
         assert!(parse("[[window_rules]]\napp_id = \"x\"\nmax_width = 300\n").is_ok());
     }
 
+    /// Zero means "no bound" (as in river's dimensions hint), so only negative
+    /// width bounds are rejected.
+    #[test]
+    fn negative_content_width_bounds_are_rejected() {
+        for field in ["min_width", "max_width"] {
+            assert!(
+                parse(&format!("[[window_rules]]\napp_id = \"x\"\n{field} = -1\n")).is_err(),
+                "negative rule {field}"
+            );
+            assert!(
+                parse(&format!("[[window_rules]]\napp_id = \"x\"\n{field} = 0\n")).is_ok(),
+                "zero rule {field} means no bound"
+            );
+            assert!(
+                parse(&format!("[[window_rules]]\napp_id = \"x\"\n{field} = 1\n")).is_ok(),
+                "positive rule {field}"
+            );
+        }
+    }
+
     /// A tiled width is a fraction of the strip, so zero, negative, above
     /// full width and non-finite values have no sensible geometry.
     #[test]
@@ -385,17 +421,20 @@ mod tests {
         assert!(parse("preset_column_widths = [{ fixed = -1 }]").is_err());
     }
 
-    /// The shipped example must parse against the schema and must not change
-    /// behaviour when copied verbatim: its binding sections are commented out,
-    /// so it falls back to the built-in defaults. A hand-maintained copy of
-    /// the defaults lived here before and had already drifted (46 of 64
-    /// bindings), silently dropping keybindings for anyone who copied it.
+    /// The shipped example must parse against the schema and produce exactly
+    /// the built-in configuration: its non-default examples are commented out.
+    /// A hand-maintained copy of the defaults lived here before and had already
+    /// drifted (46 of 64 bindings), silently dropping keybindings for anyone
+    /// who copied it.
     #[test]
     fn example_config_parses() {
         let content = include_str!("../config.example.toml");
         let config = parse(content).expect("config.example.toml must parse");
-        assert_eq!(config.keybindings, default_keybindings());
-        assert_eq!(config.pointer_bindings, default_pointer_bindings());
+        assert_eq!(
+            config,
+            default_config(),
+            "config.example.toml must stay identical to the defaults; keep non-default values commented"
+        );
     }
 
     /// `-c/--config <path>`: the explicit-path branch of load/reload had no

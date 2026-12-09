@@ -248,6 +248,40 @@ fn window_x(s: &Session, idx: usize) -> i32 {
         .x
 }
 
+fn window_rect(s: &Session, idx: usize) -> crate::types::Rectangle {
+    s.state.wm.outputs[0].workspace_list[0].window_list[idx]
+        .geom
+        .current
+}
+
+/// Two windows with deliberately unequal widths that overflow the strip (so
+/// `snap_to_edge` cannot shift it and hide a bad anchor), focus on the left
+/// one.
+fn two_unequal_windows() -> (Session, MiniServer) {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.add_window(&mut sv);
+    s.manage(&mut sv);
+    s.add_window(&mut sv);
+    s.manage(&mut sv);
+    // Widen the right window, then narrow the left one; focus ends on the
+    // left window.
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::SetWindowWidth(0.3));
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWindowLeft);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::SetWindowWidth(0.4));
+    s.manage(&mut sv);
+    assert_eq!(
+        s.state.wm.outputs[0].workspace_list[0].focused_window_idx,
+        Some(0)
+    );
+    (s, sv)
+}
+
 /// Regression: moving the rightmost window left used to swap the list without
 /// re-anchoring the strip, so the moved window stayed at its old (right) x
 /// instead of taking the target column's x.
@@ -316,6 +350,68 @@ fn moving_a_window_right_lands_it_on_the_adjacent_column() {
             .layout_anchor
             .is_none(),
         "the layout pass consumes the one-shot anchor"
+    );
+}
+
+/// With unequal widths, moving a window right must keep the *target's right
+/// edge*: the moved window takes the target slot's right boundary instead of
+/// stretching past it.
+#[test]
+fn moving_an_unequal_width_window_right_keeps_the_target_right_edge() {
+    let (mut s, mut sv) = two_unequal_windows();
+    let moving = window_rect(&s, 0);
+    let target = window_rect(&s, 1);
+    let target_right = target.x + target.width;
+    assert_ne!(moving.width, target.width, "sanity: unequal widths");
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::MoveWindowRight);
+    s.manage(&mut sv);
+
+    let ws = &s.state.wm.outputs[0].workspace_list[0];
+    assert_eq!(
+        ws.focused_window_idx,
+        Some(1),
+        "focus follows the moved window"
+    );
+    let moved = window_rect(&s, 1);
+    assert_eq!(
+        moved.width, moving.width,
+        "the moved window keeps its own width"
+    );
+    assert_eq!(
+        moved.x + moved.width,
+        target_right,
+        "the moved window's right edge must land on the target's right edge"
+    );
+}
+
+/// Moving right-to-left with unequal widths pins the target's left edge.
+#[test]
+fn moving_an_unequal_width_window_left_keeps_the_target_left_edge() {
+    let (mut s, mut sv) = two_unequal_windows();
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWindowRight);
+    s.manage(&mut sv);
+    let moving = window_rect(&s, 1);
+    let target = window_rect(&s, 0);
+    assert_ne!(moving.width, target.width, "sanity: unequal widths");
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::MoveWindowLeft);
+    s.manage(&mut sv);
+
+    let ws = &s.state.wm.outputs[0].workspace_list[0];
+    assert_eq!(
+        ws.focused_window_idx,
+        Some(0),
+        "focus follows the moved window"
+    );
+    let moved = window_rect(&s, 0);
+    assert_eq!(
+        moved.width, moving.width,
+        "the moved window keeps its own width"
+    );
+    assert_eq!(
+        moved.x, target.x,
+        "the moved window's left edge must land on the target's left edge"
     );
 }
 

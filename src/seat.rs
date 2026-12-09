@@ -206,6 +206,7 @@ fn apply_op_delta(
         return;
     };
     let output_rect = state.wm.outputs[output_idx].rectangle;
+    let min_size = 2 * state.wm.config.border.width as i32;
     let workspace = state.wm.workspace_mut(output_idx, workspace_idx).unwrap();
     let geom = &mut workspace.window_list[window_idx].geom;
 
@@ -222,8 +223,10 @@ fn apply_op_delta(
             geom.floating.y = (origin.y + dy).clamp(output_top, output_bottom - height);
         }
         PointerAction::ResizeWindow => {
-            geom.floating.width = (origin.width + dx).clamp(0, output_right - geom.current.x);
-            geom.floating.height = (origin.height + dy).clamp(0, output_bottom - geom.current.y);
+            geom.floating.width =
+                (origin.width + dx).clamp(min_size, output_right - geom.current.x);
+            geom.floating.height =
+                (origin.height + dy).clamp(min_size, output_bottom - geom.current.y);
         }
     }
     geom.current = geom.floating;

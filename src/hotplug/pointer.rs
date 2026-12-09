@@ -374,6 +374,110 @@ fn client_resize_request_resizes_a_floating_window() {
     s.manage(&mut sv);
 }
 
+/// Like the keyboard resize, an interactive pointer resize stops at twice the
+/// border width: a floating window cannot be dragged to zero size.
+#[test]
+fn pointer_resize_stops_at_twice_the_border_width() {
+    let (mut s, mut sv) = build();
+    let seat = s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let window = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleWorkspaceFloating,
+    );
+    s.manage(&mut sv);
+
+    s.send(
+        &mut sv,
+        window,
+        EVT_WIN_POINTER_RESIZE_REQUESTED,
+        vec![Argument::Object(seat.clone()), Argument::Uint(5)],
+    );
+    s.manage(&mut sv);
+    s.send(
+        &mut sv,
+        seat.clone(),
+        EVT_SEAT_OP_DELTA,
+        vec![Argument::Int(-10_000), Argument::Int(-10_000)],
+    );
+    s.manage(&mut sv);
+
+    let min_size = 2 * s.state.wm.config.border.width as i32;
+    let resized = s.state.wm.outputs[0].workspace_list[0].window_list[0]
+        .geom
+        .current;
+    assert_eq!(
+        (resized.width, resized.height),
+        (min_size, min_size),
+        "a pointer drag must not shrink the window below the border ring"
+    );
+
+    s.send(&mut sv, seat, EVT_SEAT_OP_RELEASE, vec![]);
+    s.manage(&mut sv);
+}
+
+/// The touch path shares the pointer resize clamp.
+#[test]
+fn touch_resize_stops_at_twice_the_border_width() {
+    let (mut s, mut sv) = build();
+    let seat = s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let window = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleWorkspaceFloating,
+    );
+    s.manage(&mut sv);
+
+    s.send(
+        &mut sv,
+        window,
+        EVT_WIN_TOUCH_RESIZE_REQUESTED,
+        vec![
+            Argument::Object(seat.clone()),
+            Argument::Int(4),
+            Argument::Uint(5),
+        ],
+    );
+    s.manage(&mut sv);
+    s.send(
+        &mut sv,
+        seat.clone(),
+        EVT_SEAT_OP_DELTA_TOUCH,
+        vec![
+            Argument::Int(4),
+            Argument::Int(-10_000),
+            Argument::Int(-10_000),
+        ],
+    );
+    s.manage(&mut sv);
+
+    let min_size = 2 * s.state.wm.config.border.width as i32;
+    let resized = s.state.wm.outputs[0].workspace_list[0].window_list[0]
+        .geom
+        .current;
+    assert_eq!(
+        (resized.width, resized.height),
+        (min_size, min_size),
+        "a touch drag must not shrink the window below the border ring"
+    );
+
+    s.send(
+        &mut sv,
+        seat,
+        EVT_SEAT_OP_RELEASE_TOUCH,
+        vec![Argument::Int(4)],
+    );
+    s.manage(&mut sv);
+}
+
 /// A touch point on a floating window moves it (river v6 interactive touch
 /// operations); deltas for other touch points are ignored, and releasing the
 /// point ends the operation.
