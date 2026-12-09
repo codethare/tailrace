@@ -155,7 +155,23 @@ pub struct Window {
     pub app_id: Option<String>,
 }
 
+/// Session-stable workspace identity, allocated once and never reused. A
+/// workspace's list position can change as outputs are detached, restored or
+/// migrated, so saved focus and protocol state refer to this instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WorkspaceId(u64);
+
+impl WorkspaceId {
+    pub(crate) fn new(raw: u64) -> WorkspaceId {
+        WorkspaceId(raw)
+    }
+}
+
 pub struct Workspace {
+    /// Stable across detach/restore and list reordering. Focus history and the
+    /// workspace protocol key off it; until then only tests read it.
+    #[allow(dead_code)]
+    pub id: WorkspaceId,
     pub window_list: Vec<Window>,
     pub focused_window_idx: Option<usize>,
     /// Focus as of the previous layout pass. `center_focused_window =
@@ -180,8 +196,9 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new() -> Workspace {
+    pub fn new(id: WorkspaceId) -> Workspace {
         Workspace {
+            id,
             window_list: Vec::new(),
             focused_window_idx: None,
             previous_focused_window_idx: None,
@@ -228,18 +245,17 @@ impl Workspace {
     }
 }
 
-impl Default for Workspace {
-    fn default() -> Self {
-        Workspace::new()
-    }
-}
+/// Fixed-slot compatibility: each output starts with this many workspaces
+/// until dynamic workspaces and the trailing empty slot land.
+pub const WORKSPACE_COUNT: usize = 10;
 
 pub struct Output {
     pub river_output: RiverOutputV1,
     pub river_layer_shell_output: Option<RiverLayerShellOutputV1>,
     pub wl_output: Option<WlOutput>,
     pub name: Option<String>,
-    pub workspace_list: [Workspace; 10],
+    /// Per-output workspace collection; a fixed number of slots for now.
+    pub workspace_list: Vec<Workspace>,
     pub focused_workspace_idx: usize,
     pub rectangle: Rectangle,
     /// Output rectangle minus exclusive zone (e.g. bars).
@@ -251,7 +267,7 @@ pub struct Output {
 /// removed (e.g. laptop panel off during lock / TTY switch), restored when an
 /// output with the same name reappears.
 pub struct DetachedOutput {
-    pub workspace_list: [Workspace; 10],
+    pub workspace_list: Vec<Workspace>,
     pub focused_workspace_idx: usize,
 }
 
