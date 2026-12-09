@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use crate::river::river_window_v1::RiverWindowV1;
 use crate::types::{
-    Config, DetachedOutput, Output, OverviewHome, OverviewState, PendingWindow, Status, Window,
-    Workspace,
+    Config, DetachedOutput, Output, OverviewHome, OverviewState, PendingWindow, Status,
+    WORKSPACE_COUNT, Window, Workspace, WorkspaceId,
 };
 
 /// How many windows the MRU list remembers. A window closes rarely enough that
@@ -77,6 +77,9 @@ pub struct WindowManager {
     pub mru: Vec<String>,
     /// Set while `cycle_focus_next`/`_prev` walks the list.
     pub mru_cycle: Option<MruCycle>,
+    /// Source of `WorkspaceId`s. Only ever grows, so an identity is never
+    /// handed to a second workspace even after its owner is dropped.
+    next_workspace_id: u64,
 }
 
 impl WindowManager {
@@ -101,7 +104,24 @@ impl WindowManager {
             needs_pointer_warp: false,
             mru: Vec::new(),
             mru_cycle: None,
+            next_workspace_id: 0,
         }
+    }
+
+    /// Create one workspace with a fresh, never-reused identity.
+    pub fn new_workspace(&mut self) -> Workspace {
+        let id = WorkspaceId::new(self.next_workspace_id);
+        self.next_workspace_id += 1;
+        Workspace::new(id)
+    }
+
+    /// The fixed slots a new output starts with.
+    pub fn new_workspaces(&mut self) -> Vec<Workspace> {
+        let mut workspaces = Vec::with_capacity(WORKSPACE_COUNT);
+        for _ in 0..WORKSPACE_COUNT {
+            workspaces.push(self.new_workspace());
+        }
+        workspaces
     }
 
     pub fn focused_output(&self) -> Option<&Output> {
@@ -173,7 +193,7 @@ impl WindowManager {
         if source == target {
             return;
         }
-        // mem::take dance: two &mut Workspace from the same [Workspace; 10]
+        // mem::take dance: two &mut Workspace from the same workspace list
         // cannot coexist, so the source list is taken out first.
         let (mut source_list, mut source_focus) = {
             let ws = self.workspace_mut(source.0, source.1);
@@ -263,8 +283,8 @@ impl WindowManager {
                 continue;
             }
             let target_idx = output.focused_workspace_idx;
-            // Taken out first: two &mut Workspace from the same [Workspace;
-            // 10] cannot coexist (see move_window_to_workspace).
+            // Taken out first: two &mut Workspace from the same workspace
+            // list cannot coexist (see move_window_to_workspace).
             let mut target_list =
                 std::mem::take(&mut output.workspace_list[target_idx].window_list);
             // Where a sticky window that was focused before the switch lands
