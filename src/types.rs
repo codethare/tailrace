@@ -174,9 +174,9 @@ impl WorkspaceId {
 }
 
 pub struct Workspace {
-    /// Stable across detach/restore and list reordering. Focus history and the
-    /// workspace protocol key off it; until then only tests read it.
-    #[allow(dead_code)]
+    /// Stable across detach/restore and list reordering. Focus history, the
+    /// overview home, detached-output focus and the workspace protocol key off
+    /// it, so a list reorder cannot retarget them.
     pub id: WorkspaceId,
     pub window_list: Vec<Window>,
     pub focused_window_idx: Option<usize>,
@@ -262,11 +262,33 @@ pub struct Output {
     pub name: Option<String>,
     /// Per-output workspace collection; a fixed number of slots for now.
     pub workspace_list: Vec<Workspace>,
-    pub focused_workspace_idx: usize,
+    /// The workspace that has focus on this output. Stored by identity, not
+    /// position: positions change when workspaces are reordered, moved or
+    /// pruned, and an index would silently point at a neighbour.
+    pub focused_workspace: WorkspaceId,
     pub rectangle: Rectangle,
     /// Output rectangle minus exclusive zone (e.g. bars).
     pub non_exclusive: Rectangle,
     pub is_removed: bool,
+}
+
+impl Output {
+    /// Position of the focused workspace in `workspace_list`, derived for the
+    /// current pass. Focus is stored as a `WorkspaceId`, so this never goes
+    /// stale after a reorder.
+    pub fn focused_workspace_idx(&self) -> usize {
+        self.workspace_list
+            .iter()
+            .position(|workspace| workspace.id == self.focused_workspace)
+            .unwrap_or(0)
+    }
+
+    /// Focus the workspace at `idx` without storing its position.
+    pub fn set_focused_workspace_idx(&mut self, idx: usize) {
+        if let Some(workspace) = self.workspace_list.get(idx) {
+            self.focused_workspace = workspace.id;
+        }
+    }
 }
 
 /// A detached output: workspaces and windows preserved when the output is
@@ -274,14 +296,17 @@ pub struct Output {
 /// output with the same name reappears.
 pub struct DetachedOutput {
     pub workspace_list: Vec<Workspace>,
-    pub focused_workspace_idx: usize,
+    /// The workspace that had focus when the output was detached, kept by
+    /// identity so restoring it cannot land on a reordered neighbour.
+    pub focused_workspace: WorkspaceId,
 }
 
 pub struct OverviewState {
     pub entries: Vec<OverviewEntry>,
     pub highlighted: usize,
     pub columns: usize,
-    pub previous_workspace: Option<OverviewHome>,
+    /// The workspace the overview was entered from.
+    pub previous_workspace: Option<WorkspaceId>,
 }
 
 #[derive(Clone)]
@@ -291,12 +316,6 @@ pub struct OverviewEntry {
     pub window: RiverWindowV1,
     /// Fullscreen state captured at enter; restored on exit.
     pub was_fullscreen: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct OverviewHome {
-    pub output_idx: usize,
-    pub workspace_idx: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]

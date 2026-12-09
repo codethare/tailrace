@@ -501,19 +501,17 @@ pub(crate) fn focus_window(state: &mut AppData, window: &RiverWindowV1) -> bool 
     let Some((output_idx, workspace_idx, window_idx)) = state.wm.locate_window(window) else {
         return false;
     };
-    let previous = state.wm.current_ws_idx();
+    let previous = state.wm.focused_workspace_id();
     state.wm.focused_output_idx = Some(output_idx);
-    state.wm.outputs[output_idx].focused_workspace_idx = workspace_idx;
+    state.wm.outputs[output_idx].set_focused_workspace_idx(workspace_idx);
     state.wm.outputs[output_idx].workspace_list[workspace_idx].focused_window_idx =
         Some(window_idx);
 
-    if let Some((prev_output_idx, prev_workspace_idx)) = previous
-        && (prev_output_idx, prev_workspace_idx) != (output_idx, workspace_idx)
-    {
-        state.wm.previous_workspace = Some(crate::types::OverviewHome {
-            output_idx: prev_output_idx,
-            workspace_idx: prev_workspace_idx,
-        });
+    if let Some(previous) = previous {
+        let target = state.wm.outputs[output_idx].workspace_list[workspace_idx].id;
+        if previous != target {
+            state.wm.previous_workspace = Some(previous);
+        }
     }
     true
 }

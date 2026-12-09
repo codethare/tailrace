@@ -41,13 +41,14 @@ pub fn add(
 
     let had_previous_output = !wm.outputs.is_empty();
     let workspace_list = wm.new_workspaces();
+    let focused_workspace = workspace_list[0].id;
     wm.outputs.push(Output {
         river_output,
         river_layer_shell_output,
         wl_output: None,
         name: None,
         workspace_list,
-        focused_workspace_idx: 0,
+        focused_workspace,
         rectangle: Rectangle::default(),
         non_exclusive: Rectangle::default(),
         is_removed: false,
@@ -115,7 +116,14 @@ pub fn output_event(
             }
 
             // Clear previous_workspace if it pointed at the removed output.
-            if wm.previous_workspace.map(|pw| pw.output_idx) == Some(output_idx) {
+            // Only the identity matters: a position may already have shifted
+            // or may belong to a different workspace.
+            if let Some(previous) = wm.previous_workspace
+                && wm.outputs[output_idx]
+                    .workspace_list
+                    .iter()
+                    .any(|workspace| workspace.id == previous)
+            {
                 wm.previous_workspace = None;
             }
 

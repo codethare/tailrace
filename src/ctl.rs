@@ -246,7 +246,7 @@ fn push_row(
 
     let mut flags = Vec::new();
     let focused = wm.focused_output_idx == Some(output_idx)
-        && output.focused_workspace_idx == workspace_idx
+        && output.focused_workspace_idx() == workspace_idx
         && workspace.focused_window_idx == Some(window_idx);
     if focused {
         flags.push("focused");

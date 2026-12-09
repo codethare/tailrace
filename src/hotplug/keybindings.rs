@@ -361,21 +361,59 @@ fn every_action_keeps_the_state_consistent() {
 fn focus_workspace_number_and_previous() {
     let (mut s, mut sv) = scene();
     let output = s.state.wm.focused_output_idx.unwrap();
-    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx, 0);
+    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx(), 0);
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(3));
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx, 2);
+    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx(), 2);
+    let previous = s
+        .state
+        .wm
+        .previous_workspace
+        .expect("switching workspaces remembers the old one");
     assert_eq!(
-        s.state.wm.previous_workspace.map(|p| p.workspace_idx),
-        Some(0)
+        s.state.wm.locate_workspace(previous),
+        Some((output, 0)),
+        "the remembered workspace is the one just left"
     );
 
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspacePrevious);
     s.manage(&mut sv);
     assert_eq!(
-        s.state.wm.outputs[output].focused_workspace_idx, 0,
+        s.state.wm.outputs[output].focused_workspace_idx(),
+        0,
         "FocusWorkspacePrevious returns to the pre-switch workspace"
+    );
+    s.check_consistent();
+}
+
+/// The previous workspace is remembered by identity, not by list position:
+/// after the list is reordered, `FocusWorkspacePrevious` must return to the
+/// same workspace, not to whatever now sits at the old index.
+#[test]
+fn previous_workspace_survives_a_workspace_reorder() {
+    let (mut s, mut sv) = scene();
+    let output = s.state.wm.focused_output_idx.unwrap();
+    assert_eq!(s.state.wm.outputs[output].focused_workspace_idx(), 0);
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(3));
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(1));
+    s.manage(&mut sv);
+
+    let target = s.state.wm.outputs[output].workspace_list[2].id;
+
+    // A reorder moves workspace 3 (the previous one) to the front and the
+    // focused workspace 1 to the end. Nothing else changes.
+    s.state.wm.outputs[output].workspace_list.rotate_left(2);
+
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspacePrevious);
+    s.manage(&mut sv);
+
+    let focused = s.state.wm.outputs[output].focused_workspace_idx();
+    assert_eq!(
+        s.state.wm.outputs[output].workspace_list[focused].id, target,
+        "FocusWorkspacePrevious must follow the remembered workspace, not its old index"
     );
     s.check_consistent();
 }
@@ -1169,6 +1207,6 @@ fn named_workspace_actions_resolve_the_slot() {
         &mut sv,
         KeybindingAction::FocusWorkspaceName("chat".into()),
     );
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 2);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 2);
     s.check_consistent();
 }

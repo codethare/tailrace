@@ -265,11 +265,26 @@ impl Session {
             if out.is_removed {
                 continue;
             }
+            assert!(
+                out.workspace_list
+                    .iter()
+                    .any(|ws| ws.id == out.focused_workspace),
+                "output {i}'s focused workspace is not in its list"
+            );
             for (wi, ws) in out.workspace_list.iter().enumerate() {
                 if let Some(f) = ws.focused_window_idx {
                     assert!(f < ws.window_list.len(), "ws {i}/{wi} focus {f} OOB");
                 }
             }
+        }
+        for (name, detached) in &wm.detached_outputs {
+            assert!(
+                detached
+                    .workspace_list
+                    .iter()
+                    .any(|ws| ws.id == detached.focused_workspace),
+                "detached output {name}'s focused workspace is not in its list"
+            );
         }
         let mut workspace_ids = std::collections::HashSet::new();
         let workspaces = wm.outputs.iter().flat_map(|out| &out.workspace_list).chain(

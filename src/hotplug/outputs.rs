@@ -108,6 +108,47 @@ fn external_only_hdmi_unplug_returns_to_edp() {
     );
 }
 
+/// Restoring a re-added output returns to the workspace that had focus when
+/// it was detached, even if the detached list was reordered in between.
+#[test]
+fn detach_restore_keeps_the_focused_workspace_identity() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::FocusWorkspaceNumber(3),
+    );
+    s.manage(&mut sv);
+    let target = s.state.wm.outputs[0].workspace_list[2].id;
+
+    let edp = sv.output_id("eDP-1");
+    s.send(&mut sv, edp, EVT_OUT_REMOVED, vec![]);
+    s.manage(&mut sv);
+    s.check_consistent();
+    assert!(s.state.wm.outputs.is_empty());
+    assert!(!s.state.wm.detached_outputs.is_empty());
+
+    // A reorder while detached must not retarget the saved focus.
+    for detached in s.state.wm.detached_outputs.values_mut() {
+        detached.workspace_list.rotate_left(2);
+    }
+
+    s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.check_consistent();
+    let output = &s.state.wm.outputs[0];
+    let focused = output.focused_workspace_idx();
+    assert_eq!(
+        output.workspace_list[focused].id, target,
+        "the restored focus must be the detached workspace, not its old position"
+    );
+}
+
 /// Detach (last output removed) then re-add by the same name: the
 /// name-keyed restore path in layout::apply.
 #[test]
@@ -177,7 +218,7 @@ fn hdmi_2k_unplug_restores_small_laptop_screen() {
     {
         let wm = &mut s.state.wm;
         let oi = wm.focused_output_idx.unwrap();
-        let ws = wm.outputs[oi].focused_workspace_idx;
+        let ws = wm.outputs[oi].focused_workspace_idx();
         let rect = wm.outputs[oi].rectangle;
         let window = wm.outputs[oi].workspace_list[ws]
             .window_list
@@ -352,7 +393,7 @@ fn panel_off_then_suspend_returns_windows_to_the_focused_workspace() {
         &crate::actions::KeybindingAction::FocusWorkspaceNumber(3),
     );
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 2);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 2);
 
     // External screen: the panel is off but still exposed, so HDMI takes focus
     // and two windows are opened on HDMI's workspace 1.
@@ -393,12 +434,12 @@ fn panel_off_then_suspend_returns_windows_to_the_focused_workspace() {
         total, 2,
         "the external screen's windows come back to the panel"
     );
-    let focused_ws = &output.workspace_list[output.focused_workspace_idx];
+    let focused_ws = &output.workspace_list[output.focused_workspace_idx()];
     assert!(
         focused_ws.focused_window_idx.is_some(),
         "the focused workspace ({}) must hold the windows that came back; it holds {} \
          window(s) while the panel's {} windows sit elsewhere",
-        output.focused_workspace_idx,
+        output.focused_workspace_idx(),
         focused_ws.window_list.len(),
         total
     );
@@ -467,11 +508,11 @@ fn unplug_hdmi_pulls_the_survivors_view_to_the_migrated_windows() {
     let wm = &s.state.wm;
     assert_eq!(wm.outputs.len(), 1);
     let output = &wm.outputs[0];
-    let focused_ws = &output.workspace_list[output.focused_workspace_idx];
+    let focused_ws = &output.workspace_list[output.focused_workspace_idx()];
     assert!(
         focused_ws.focused_window_idx.is_some(),
         "the survivor ({}) shows the migrated window",
-        output.focused_workspace_idx
+        output.focused_workspace_idx()
     );
 }
 
@@ -496,7 +537,7 @@ fn resume_shows_the_window_that_was_focused() {
     s.manage(&mut sv);
     s.add_window(&mut sv);
     s.manage(&mut sv);
-    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx, 2);
+    assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 2);
 
     // The external screen with the window the user is using.
     let hdmi = s.add_output(&mut sv, "HDMI-A-1", (1360, 0), (2560, 1440));
@@ -537,10 +578,12 @@ fn resume_shows_the_window_that_was_focused() {
         })
         .expect("the external screen's window is back");
     assert_eq!(
-        output.focused_workspace_idx, was_focused,
+        output.focused_workspace_idx(),
+        was_focused,
         "the view must be on the workspace of the window that was focused ({}), \
          not on the panel's own workspace ({})",
-        was_focused, output.focused_workspace_idx
+        was_focused,
+        output.focused_workspace_idx()
     );
     assert_eq!(
         wm.focused_window()

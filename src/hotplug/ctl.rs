@@ -238,12 +238,15 @@ fn focus_reaches_a_window_on_another_workspace() {
             .and_then(|w| w.identifier.as_deref()),
         Some("id-1")
     );
+    let previous = s
+        .state
+        .wm
+        .previous_workspace
+        .expect("focusing the other workspace remembers the old one");
     assert_eq!(
-        s.state
-            .wm
-            .previous_workspace
-            .map(|p| (p.output_idx, p.workspace_idx)),
-        Some((0, 0))
+        s.state.wm.locate_workspace(previous),
+        Some((0, 0)),
+        "the workspace left behind is the previous workspace"
     );
     s.check_consistent();
 }
