@@ -437,6 +437,7 @@ fn add_window(
     let river_node = pending.river_window.get_node(qh, ());
     let mut geom = WindowGeom::new(placement.proportion, start_rect);
     geom.is_floating = placement.is_floating;
+    geom.is_fullscreen = placement.is_fullscreen;
     geom.floating = floating_rect;
     geom.capture_sessions = pending.capture_sessions;
     geom.bounds = placement.bounds;

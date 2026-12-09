@@ -80,6 +80,12 @@ unfocused_color = { r = 160, g = 160, b = 160, a = 1.0 }
 # app_id = "signal"
 # open_on_workspace = "chat"
 # [[window_rules]]
+# app_id = "mpv"
+# open_fullscreen = true
+# [[window_rules]]
+# app_id = "studio"
+# open_maximized = true
+# [[window_rules]]
 # app_id = "pavucontrol"
 # scratchpad = true
 

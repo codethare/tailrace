@@ -92,6 +92,13 @@ const REQ_WIN_SET_CLIP_BOX: u16 = 21;
 /// set_clip_box, which river intersects with the border boxes.
 const REQ_WIN_SET_CONTENT_CLIP_BOX: u16 = 22;
 const REQ_WIN_SET_DIMENSION_BOUNDS: u16 = 23;
+// river_window_v1 fullscreen requests (inform_maximized=15,
+// inform_unmaximized=16, inform_fullscreen=17, inform_not_fullscreen=18,
+// fullscreen=19, exit_fullscreen=20)
+const REQ_WIN_INFORM_FULLSCREEN: u16 = 17;
+const REQ_WIN_INFORM_NOT_FULLSCREEN: u16 = 18;
+const REQ_WIN_FULLSCREEN: u16 = 19;
+const REQ_WIN_EXIT_FULLSCREEN: u16 = 20;
 // river_xkb_binding_v1 events (pressed=0, released=1) and requests
 // (destroy=0, set_layout_override=1, enable=2, disable=3)
 const EVT_XKB_BINDING_PRESSED: u16 = 0;

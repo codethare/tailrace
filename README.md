@@ -144,18 +144,26 @@ the error is printed.
 | `spawn_at_startup` | `[]` | Commands spawned detached at startup |
 | `keybindings_layout_override` | | Zero-based XKB layout index pinned for every binding that inherits it; per-binding `layout_override` can disable or replace it |
 | `[[workspace]]` | `[]` | Names for workspaces, so bindings and rules can refer to them: `name`, `slot` (1-10), optional `output` |
-| `window_rules` | `[]` | Match by `app_id` and/or glob `title`; matched windows float, open on a workspace or output, open at a width, or stash in the scratchpad |
+| `window_rules` | `[]` | Match by `app_id` and/or glob `title`; matched windows float, open fullscreen or maximized, open on a workspace or output, open at a width, or stash in the scratchpad |
 
-Rule fields: `floating`, `scratchpad`, `open_on_workspace` (1-10 as in
-`focus_workspace_number`, or a `[[workspace]]` name), `open_on_output` (a river
-output name such as `HDMI-A-1`; one that is not attached falls back to the
-focused output), `default_window_width` (a proportion of the output in
-`(0, 1]`, as at the top level) and `min_width` / `max_width` (content pixels,
-overriding the client's own size hint; zero means no bound). For each field
-the first matching rule that sets it wins; `floating` and `scratchpad` are
-any-match. A value outside 1-10 for a number `open_on_workspace`, a workspace
-name nothing declares, a negative `min_width` / `max_width`, or a `min_width`
-greater than the `max_width` beside it is a parse error.
+Rule fields: `floating`, `scratchpad`, `open_fullscreen`, `open_maximized`,
+`open_on_workspace` (1-10 as in `focus_workspace_number`, or a `[[workspace]]`
+name), `open_on_output` (a river output name such as `HDMI-A-1`; one that is
+not attached falls back to the focused output), `default_window_width` (a
+proportion of the output in `(0, 1]`, as at the top level) and `min_width` /
+`max_width` (content pixels, overriding the client's own size hint; zero means
+no bound). For each field the first matching rule that sets it wins;
+`floating`, `scratchpad`, `open_fullscreen` and `open_maximized` are any-match.
+A value outside 1-10 for a number `open_on_workspace`, a workspace name nothing
+declares, a negative `min_width` / `max_width`, or a `min_width` greater than
+the `max_width` beside it is a parse error.
+
+`open_fullscreen` starts the window fullscreen. A window opened on a
+background workspace or output reports fullscreen immediately but is only
+handed to the compositor when it becomes globally focused. `open_maximized`
+starts a tiled window as a full-width column (proportion 1.0); it is ignored for
+floating and scratchpad windows. Floating windows honour `open_fullscreen`;
+scratchpad windows ignore it.
 
 `scratchpad = true` stashes a matching window as soon as it maps: it does not
 take a strip column or focus. `open_on_workspace` and `open_on_output` are

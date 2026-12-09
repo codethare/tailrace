@@ -15,7 +15,7 @@ mod migrate;
 pub use focus::apply_window_border;
 use focus::{apply_focus_and_borders, raise_floating_windows};
 use migrate::{
-    detach_output, exit_fullscreen_and_close_closing, fixup_indices_after_output_removal,
+    close_closing_windows, detach_output, fixup_indices_after_output_removal,
     migrate_detached_into, migrate_output_windows, migrate_windows_by_name,
 };
 
@@ -160,7 +160,7 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
     while output_idx > 0 {
         output_idx -= 1;
         if !wm.outputs[output_idx].is_removed {
-            exit_fullscreen_and_close_closing(wm, output_idx);
+            close_closing_windows(wm, output_idx);
             continue;
         }
 
@@ -265,6 +265,9 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
         for workspace in &mut output.workspace_list {
             for window in &mut workspace.window_list {
                 window.geom.forget_sent();
+                // The old compositor output owned the fullscreen state; the
+                // reconciliation pass re-hands it off if still fullscreen.
+                window.geom.forget_fullscreen();
             }
         }
         restored_any = true;
@@ -375,9 +378,12 @@ pub fn snap_to_finish(wm: &mut WindowManager) {
     };
     // The focused fullscreen window is handed to the compositor, which then
     // owns its position and clips content, borders and decorations to the
-    // output (river-window-management-v1.fullscreen). Only the focused one:
-    // fullscreen windows on other workspaces must stay on the WM's own
-    // off-screen stacking, and the overview grid clears is_fullscreen anyway.
+    // output (river-window-management-v1.fullscreen). Reconcile this every
+    // pass, outside the geometry-finish gate: a background fullscreen window
+    // becomes fullscreen only when it is globally focused, and that focus
+    // change often leaves its geometry untouched. The handoff is a latch: once
+    // requested it is not revoked by losing focus; clearing the WM fullscreen
+    // flag sends exit-fullscreen and clears it.
     let focused_output_idx = wm.focused_output_idx;
     for (output_idx, output) in wm.outputs.iter_mut().enumerate() {
         if output.is_removed {
@@ -403,18 +409,30 @@ pub fn snap_to_finish(wm: &mut WindowManager) {
                         clip.unwrap_or(output.rectangle),
                         &config,
                     );
-                    if geom.is_fullscreen {
-                        let is_focused = focused_output_idx == Some(output_idx)
-                            && workspace_idx == focused_ws_idx
-                            && Some(window_idx) == ws_focus;
-                        if is_focused {
-                            river_window.fullscreen(&river_output);
-                        }
-                        river_window.inform_fullscreen();
-                    } else {
-                        river_window.inform_not_fullscreen();
-                    }
                     geom.finish = None;
+                }
+
+                let is_focused = focused_output_idx == Some(output_idx)
+                    && workspace_idx == focused_ws_idx
+                    && Some(window_idx) == ws_focus;
+                if geom.is_fullscreen {
+                    if is_focused && !geom.handoff_fullscreen {
+                        river_window.fullscreen(&river_output);
+                        geom.handoff_fullscreen = true;
+                    }
+                    if geom.sent_informed_fullscreen != Some(true) {
+                        river_window.inform_fullscreen();
+                        geom.sent_informed_fullscreen = Some(true);
+                    }
+                } else {
+                    if geom.handoff_fullscreen {
+                        river_window.exit_fullscreen();
+                        geom.handoff_fullscreen = false;
+                    }
+                    if geom.sent_informed_fullscreen != Some(false) {
+                        river_window.inform_not_fullscreen();
+                        geom.sent_informed_fullscreen = Some(false);
+                    }
                 }
             }
         }
