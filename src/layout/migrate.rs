@@ -83,8 +83,10 @@ pub(super) fn pool_output_workspaces(wm: &mut WindowManager, removed_idx: usize)
 /// The saved focused workspace is restored when it still exists.
 ///
 /// Home is intentionally left in place: the same workspace must be able to go
-/// home again after a later removal, and named workspaces stay attached to
-/// their output across activity. Only an explicit move/assign changes it.
+/// home again after a later removal. Named workspaces stay attached across
+/// activity; unnamed workspaces adopt the output where a window is created on
+/// them or moved onto them. For both, only an explicit move/assign changes
+/// home in this restore path.
 pub(super) fn restore_home_workspaces(wm: &mut WindowManager) -> bool {
     let mut changed = false;
     for target_idx in 0..wm.outputs.len() {
