@@ -15,8 +15,8 @@ mod migrate;
 pub use focus::apply_window_border;
 use focus::{apply_focus_and_borders, raise_floating_windows};
 use migrate::{
-    close_closing_windows, detach_output, fixup_indices_after_output_removal,
-    migrate_detached_into, migrate_output_windows, migrate_windows_by_name,
+    close_closing_windows, fixup_indices_after_output_removal, merge_output_workspaces,
+    pool_output_workspaces, restore_home_workspaces,
 };
 
 use crate::app::SeatState;
@@ -164,11 +164,14 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
 
     let mut needs_update = false;
 
-    let mut output_idx = wm.outputs.len();
-    while output_idx > 0 {
-        output_idx -= 1;
+    // Process removals in output order: merging in that order keeps the
+    // relative order of several outputs that disappear in one manage batch.
+    // `remove` (not `swap_remove`) keeps the surviving outputs in order too.
+    let mut output_idx = 0;
+    while output_idx < wm.outputs.len() {
         if !wm.outputs[output_idx].is_removed {
             close_closing_windows(wm, output_idx);
+            output_idx += 1;
             continue;
         }
 
@@ -187,15 +190,16 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             .map(|(i, _)| i)
             .collect();
 
+        // The whole workspace objects move: merged into the primary survivor
+        // (first output, not the focused one) or kept in the no-output pool.
         if let Some(&survivor_idx) = survivors.first() {
-            migrate_output_windows(wm, output_idx, survivor_idx);
+            merge_output_workspaces(wm, output_idx, survivor_idx);
         } else {
-            detach_output(wm, output_idx);
+            pool_output_workspaces(wm, output_idx);
         }
 
-        // Close any windows remaining in the output's workspaces. After
-        // successful migration workspaces are empty; after successful
-        // detachment they were taken out.
+        // Close any windows remaining in the output's workspaces. A successful
+        // merge or pool leaves this list empty.
         for workspace in &mut wm.outputs[output_idx].workspace_list {
             for window in workspace.window_list.drain(..) {
                 window.river_window.close();
@@ -222,14 +226,6 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             output_idx,
             wm.outputs.len(),
         );
-        if let Some(previous) = wm.previous_workspace
-            && wm.outputs[output_idx]
-                .workspace_list
-                .iter()
-                .any(|workspace| workspace.id == previous)
-        {
-            wm.previous_workspace = None;
-        }
 
         // When the last output is removed, the previously focused window
         // proxy is no longer meaningful to the focus code, but it is the
@@ -247,78 +243,22 @@ pub fn apply(wm: &mut WindowManager, seats: &mut [SeatState]) {
             wm.previous_workspace = None;
         }
 
-        wm.outputs.swap_remove(output_idx);
+        wm.outputs.remove(output_idx);
         needs_update = true;
+        // The next output shifted into this index; do not advance.
     }
 
-    // Restore workspaces (with windows) that were detached when an output
-    // was removed. Match by output name so windows return to the correct
-    // display even if the compositor re-creates the output with a new
-    // river_output_v1.
-    let mut restored_any = false;
-    for output in wm.outputs.iter_mut() {
-        if output.is_removed {
-            continue;
-        }
-        let Some(name) = output.name.clone() else {
-            continue;
-        };
-        let Some(detached) = wm.detached_outputs.remove(&name) else {
-            continue;
-        };
-        output.workspace_list = detached.workspace_list;
-        output.focused_workspace = detached.focused_workspace;
-        // The previous output's compositor-side state was destroyed on
-        // removal; reset sent_* caches so show/proposeDimensions/setBorders
-        // are re-issued for the fresh output.
-        for workspace in &mut output.workspace_list {
-            for window in &mut workspace.window_list {
-                window.geom.forget_sent();
-                // The old compositor output owned the fullscreen state; the
-                // reconciliation pass re-hands it off if still fullscreen.
-                window.geom.forget_fullscreen();
-            }
-        }
+    // A same-name output takes its home workspaces back from the no-output
+    // pool and from whichever output they were visiting. Workspaces whose home
+    // is not attached stay where they merged.
+    let mut restored_any = restore_home_workspaces(wm);
+
+    // Nothing may stay in the no-output pool while an output exists: anything
+    // whose home is still absent merges into the primary output by the same
+    // rules as removal (relative order preserved, home untouched).
+    if !wm.workspace_pool.is_empty() && wm.outputs.iter().any(|output| !output.is_removed) {
+        wm.place_pooled_workspaces();
         restored_any = true;
-    }
-
-    // Fallback: any detached outputs NOT matched by name (e.g. HDMI was
-    // unplugged, only eDP reappeared) get migrated to the first active
-    // output with valid dimensions so windows are not left orphaned.
-    if !wm.detached_outputs.is_empty() {
-        let fallback_idx = wm
-            .outputs
-            .iter()
-            .position(|o| !o.is_removed && o.rectangle.width > 0 && o.rectangle.height > 0);
-        if let Some(fallback_idx) = fallback_idx {
-            let keys: Vec<String> = wm.detached_outputs.keys().cloned().collect();
-            for key in keys {
-                let Some(detached) = wm.detached_outputs.remove(&key) else {
-                    continue;
-                };
-                migrate_detached_into(wm, fallback_idx, &key, detached);
-                restored_any = true;
-            }
-        }
-    }
-
-    // Migrate windows back to the output whose name matches their
-    // former_output_name (e.g. DPMS on after screen lock).
-    for dst_idx in 0..wm.outputs.len() {
-        if wm.outputs[dst_idx].is_removed {
-            continue;
-        }
-        let Some(dst_name) = wm.outputs[dst_idx].name.clone() else {
-            continue;
-        };
-        for src_idx in 0..wm.outputs.len() {
-            if src_idx == dst_idx || wm.outputs[src_idx].is_removed {
-                continue;
-            }
-            for ws_idx in 0..wm.outputs[src_idx].workspace_list.len() {
-                restored_any |= migrate_windows_by_name(wm, src_idx, dst_idx, ws_idx, &dst_name);
-            }
-        }
     }
 
     if needs_update || restored_any {

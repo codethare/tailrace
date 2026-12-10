@@ -89,7 +89,7 @@ The single unnamed, empty **Workspace** at the end of an output's list. A window
 _Avoid_: Empty slot, spare workspace
 
 **Home output**:
-The output a **Workspace** calls home, set at creation from its preferred output or the output it was created on.
+The output a **Workspace** calls home, set at creation from its preferred output or the output it was created on. Only an explicit move or protocol `assign` changes it for a named workspace; an unnamed workspace adopts the output where a window is created on it or moved onto it. Removal and restore never rewrite it, so a returning output takes its home workspaces back.
 _Avoid_: Preferred output
 
 ## Configuration

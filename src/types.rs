@@ -109,9 +109,6 @@ pub struct WindowGeom {
     pub sent_visible: Option<bool>,
     pub sent_border_focused: Option<bool>,
     pub sent_border_width: Option<u8>,
-    /// Name of the output this window was migrated from (if any). Used to
-    /// return windows to their original output when it reappears.
-    pub former_output_name: Option<String>,
 }
 
 impl WindowGeom {
@@ -138,7 +135,6 @@ impl WindowGeom {
             sent_visible: None,
             sent_border_focused: None,
             sent_border_width: None,
-            former_output_name: None,
         }
     }
 
@@ -203,7 +199,9 @@ pub struct Workspace {
     pub name: Option<String>,
     /// Output name this workspace calls home. Set at creation from the
     /// declaration's preferred output or the output it was created on, and
-    /// changed only by an explicit move (a later ticket).
+    /// changed only by an explicit move/assign. An unnamed workspace also
+    /// adopts the output where a window is created on it or moved onto it.
+    /// Removal and restore never rewrite it.
     pub home_output: Option<String>,
     pub window_list: Vec<Window>,
     pub focused_window_idx: Option<usize>,
@@ -319,14 +317,17 @@ impl Output {
     }
 }
 
-/// A detached output: workspaces and windows preserved when the output is
-/// removed (e.g. laptop panel off during lock / TTY switch), restored when an
-/// output with the same name reappears.
-pub struct DetachedOutput {
-    pub workspace_list: Vec<Workspace>,
-    /// The workspace that had focus when the output was detached, kept by
+/// Per-output state remembered while no output with that name is attached.
+/// Workspaces themselves live on a surviving output or in the no-output pool;
+/// this record only carries the identity needed to put the layout back.
+#[derive(Debug, Clone, Copy)]
+pub struct OutputMemory {
+    /// The workspace that had focus when the output was removed, kept by
     /// identity so restoring it cannot land on a reordered neighbour.
     pub focused_workspace: WorkspaceId,
+    /// Whether this output was the focus owner at removal. A returning output
+    /// only takes global focus back when it was in use when it went away.
+    pub was_focused: bool,
 }
 
 pub struct OverviewState {

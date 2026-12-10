@@ -300,33 +300,25 @@ pub fn window_event(
         }
     }
 
-    // The window may belong to a detached (removed) output. A closed event
-    // for a detached window must still be honored, otherwise the proxy ends
-    // up in a restored workspace as a dead window.
+    // The window may belong to the no-output pool. A closed event for a
+    // pooled window must still be honored, otherwise the proxy ends up in a
+    // restored workspace as a dead window.
     if let river_window_v1::Event::Closed = event {
         let mut closed_identifier = None;
-        for detached in state.wm.detached_outputs.values_mut() {
-            for workspace in &mut detached.workspace_list {
-                if workspace.focused_window_idx.is_none() {
-                    continue;
-                }
-                let Some(win_idx) = workspace
-                    .window_list
-                    .iter()
-                    .position(|w| &w.river_window == river_window)
-                else {
-                    continue;
-                };
-                closed_identifier = Some(
-                    workspace
-                        .remove_window_at(win_idx)
-                        .and_then(|window| window.identifier),
-                );
-                break;
-            }
-            if closed_identifier.is_some() {
-                break;
-            }
+        for workspace in &mut state.wm.workspace_pool {
+            let Some(win_idx) = workspace
+                .window_list
+                .iter()
+                .position(|w| &w.river_window == river_window)
+            else {
+                continue;
+            };
+            closed_identifier = Some(
+                workspace
+                    .remove_window_at(win_idx)
+                    .and_then(|window| window.identifier),
+            );
+            break;
         }
         if let Some(identifier) = closed_identifier {
             forget_closed_window(state, river_window, identifier.as_deref());
@@ -471,13 +463,6 @@ fn add_window(
         .is_none();
     let output_name = wm.outputs[output_idx].name.clone();
     let workspace = &mut wm.outputs[output_idx].workspace_list[workspace_idx];
-
-    // A new window landing here means the user is actively using this
-    // workspace; clear former_output_name so previously-migrated windows
-    // stay on this output instead of jumping back on reconnection.
-    for w in &mut workspace.window_list {
-        w.geom.former_output_name = None;
-    }
 
     let window_idx = workspace.focused_window_idx.map_or(0, |idx| idx + 1);
     workspace.window_list.insert(window_idx, window);

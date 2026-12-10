@@ -1257,15 +1257,16 @@ fn focus_output_next_and_previous_cycle_the_monitors() {
     assert_eq!(s.state.wm.focused_output_idx, Some(0));
 }
 
-/// Moving a workspace to another output exchanges the two focused workspaces
-/// and follows the workspace, so the windows travel with it.
+/// Moving a workspace to another output moves the whole object before the
+/// target's tail and follows it with focus; the source keeps its own tail.
 #[test]
-fn move_workspace_to_output_swaps_with_the_target() {
+fn move_workspace_to_output_moves_the_whole_workspace() {
     let (mut s, mut sv) = scene();
-    let a_windows = s.state.wm.outputs[0].workspace_list[0].window_list.len();
-    let b_windows = s.state.wm.outputs[1].workspace_list[0].window_list.len();
-    assert_eq!(a_windows, 2);
-    assert_eq!(b_windows, 1);
+    let a_ws = s.state.wm.outputs[0].workspace_list[0].id;
+    let b_ws = s.state.wm.outputs[1].workspace_list[0].id;
+    let b_tail = s.state.wm.outputs[1].workspace_list[1].id;
+    assert_eq!(s.state.wm.outputs[0].workspace_list[0].window_list.len(), 2);
+    assert_eq!(s.state.wm.outputs[1].workspace_list[0].window_list.len(), 1);
     dispatch(&mut s, &mut sv, KeybindingAction::FocusOutputLeft);
     assert_eq!(s.state.wm.focused_output_idx, Some(0));
 
@@ -1279,8 +1280,45 @@ fn move_workspace_to_output_swaps_with_the_target() {
         Some(1),
         "the workspace is followed to its new output"
     );
-    assert_eq!(s.state.wm.outputs[0].workspace_list[0].window_list.len(), 1);
-    assert_eq!(s.state.wm.outputs[1].workspace_list[0].window_list.len(), 2);
+    assert_eq!(
+        s.state.wm.outputs[1].focused_workspace, a_ws,
+        "focus is on the moved workspace identity"
+    );
+    assert_eq!(
+        s.state.wm.outputs[1]
+            .workspace_list
+            .iter()
+            .map(|ws| ws.id)
+            .collect::<Vec<_>>(),
+        vec![b_ws, a_ws, b_tail],
+        "the moved workspace sits before the target's tail; nothing else moved"
+    );
+    let moved = s.state.wm.outputs[1]
+        .workspace_list
+        .iter()
+        .find(|ws| ws.id == a_ws)
+        .unwrap();
+    assert_eq!(moved.window_list.len(), 2, "windows travel with it");
+    assert_eq!(moved.home_output.as_deref(), Some("B"));
+    let source = &s.state.wm.outputs[0];
+    assert!(
+        source
+            .workspace_list
+            .iter()
+            .all(|workspace| workspace.id != a_ws),
+        "the moved workspace left the source"
+    );
+    assert!(
+        crate::workspaces::tail_index(&source.workspace_list).is_some(),
+        "the source keeps its own tail"
+    );
+    assert!(
+        source
+            .workspace_list
+            .iter()
+            .any(|workspace| workspace.id == source.focused_workspace),
+        "the source still shows a live workspace"
+    );
     s.check_consistent();
 }
 

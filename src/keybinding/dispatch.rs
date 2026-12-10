@@ -604,34 +604,25 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             let Some(target_idx) = adjacent_output(&state.wm, output_idx, action) else {
                 return;
             };
-            // Both outputs keep their own slot: the two workspaces exchange
-            // places, which is what moving a workspace between two monitors
-            // with one workspace each looks like in niri.
-            let target_ws = state.wm.outputs[target_idx].focused_workspace_idx();
-            // The swapped-in workspace is what the source is left showing;
-            // focus follows the moved one to the target.
-            let target_workspace = state.wm.outputs[target_idx].workspace_list[target_ws].id;
-            let (a, b) = if output_idx < target_idx {
-                ((output_idx, workspace_idx), (target_idx, target_ws))
-            } else {
-                ((target_idx, target_ws), (output_idx, workspace_idx))
+            // Move the whole workspace object (identity, name, windows,
+            // layout state) before the target's tail and follow it with focus.
+            // The source keeps its own tail; nothing else is reordered.
+            let Some(moved) = state
+                .wm
+                .move_workspace_to_output((output_idx, workspace_idx), target_idx)
+            else {
+                return;
             };
-            {
-                let (left, right) = state.wm.outputs.split_at_mut(b.0);
-                std::mem::swap(
-                    &mut left[a.0].workspace_list[a.1],
-                    &mut right[0].workspace_list[b.1],
-                );
+            // The workspace left behind on the source is where the user came
+            // from; remember its identity, not its list position.
+            let left_behind = state.wm.outputs[output_idx].focused_workspace;
+            if let Some(target_output) = state.wm.outputs.get_mut(target_idx) {
+                target_output.focused_workspace = moved;
             }
-            // Store the identities now sitting at each output's focused
-            // position; an index carried across the swap would name the wrong
-            // workspace.
-            state.wm.outputs[output_idx].set_focused_workspace_idx(workspace_idx);
-            state.wm.outputs[target_idx].set_focused_workspace_idx(target_ws);
             state.wm.settle_workspaces();
             state.wm.focused_output_idx = Some(target_idx);
             state.wm.needs_pointer_warp = true;
-            state.wm.previous_workspace = Some(target_workspace);
+            state.wm.previous_workspace = Some(left_behind);
         }
         A::MoveWindowToOutputLeft
         | A::MoveWindowToOutputRight

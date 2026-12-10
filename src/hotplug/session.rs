@@ -281,27 +281,13 @@ impl Session {
                 "output {i} must end with an unnamed empty tail"
             );
         }
-        for (name, detached) in &wm.detached_outputs {
-            assert!(
-                detached
-                    .workspace_list
-                    .iter()
-                    .any(|ws| ws.id == detached.focused_workspace),
-                "detached output {name}'s focused workspace is not in its list"
-            );
-        }
         let mut workspace_ids = std::collections::HashSet::new();
         let mut workspace_names = std::collections::HashSet::new();
         let workspaces = wm
             .outputs
             .iter()
             .flat_map(|out| &out.workspace_list)
-            .chain(wm.workspace_pool.iter())
-            .chain(
-                wm.detached_outputs
-                    .values()
-                    .flat_map(|out| &out.workspace_list),
-            );
+            .chain(wm.workspace_pool.iter());
         for workspace in workspaces {
             assert!(
                 workspace_ids.insert(workspace.id),

@@ -27,7 +27,7 @@ protocol. A port of [rill-ed](https://github.com/codethare/rill-ed) (Zig) with
 * Control socket for menus and scripts: `tailrace ctl windows` lists windows
   most recently used first, `tailrace ctl focus <id>` switches to one
 * Live-reloading TOML config
-* Multi-output with window migration (windows return to their output when it reappears)
+* Multi-output: workspaces merge into the primary output on unplug and return by home when the output reappears
 * Multiple seats: a seat created at runtime for a remote-desktop or VM session
   (river's ext-transient-seat-v1) gets its own keybindings and keyboard focus,
   and going away leaves the physical seat working

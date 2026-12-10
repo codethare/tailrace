@@ -56,23 +56,27 @@ fn unplug_hdmi_while_edp_present() {
     let edp = &wm.outputs[0];
     assert_eq!(edp.name.as_deref(), Some("eDP-1"));
     assert_eq!(wm.focused_output_idx, Some(0));
-    let edp_ws0 = &edp.workspace_list[0];
+    // The whole HDMI workspace merges before eDP's tail: its window keeps its
+    // column instead of being spliced into eDP's workspace, and its home is
+    // not rewritten.
+    assert_eq!(edp.workspace_list[0].window_list.len(), 1);
+    let hdmi_ws = edp
+        .workspace_list
+        .iter()
+        .find(|ws| ws.home_output.as_deref() == Some("HDMI-A-1"))
+        .expect("the HDMI workspace merged into the survivor");
+    assert_eq!(hdmi_ws.window_list.len(), 1);
     assert_eq!(
-        edp_ws0.window_list.len(),
-        2,
-        "HDMI windows migrate to eDP ws0"
-    );
-    assert_eq!(
-        edp_ws0.window_list[1].geom.former_output_name.as_deref(),
-        Some("HDMI-A-1"),
-        "migrated window remembers its source output"
+        edp.workspace_list[0].home_output.as_deref(),
+        Some("eDP-1"),
+        "the survivor's workspace keeps its own home"
     );
     layout::update(&mut s.state.wm);
     s.check_consistent();
 }
 
-/// External-only setup: plugging HDMI removes eDP-1 (`detach`), unplugging
-/// HDMI leaves zero outputs (`detach`), then eDP-1 reappears and windows are
+/// External-only setup: plugging HDMI removes eDP-1 (its workspaces merge),
+/// unplugging HDMI leaves zero outputs (the pool), then eDP-1 reappears and windows are
 /// restored. This is the reported crash: "back on eDP-1 after HDMI unplug".
 #[test]
 fn external_only_hdmi_unplug_returns_to_edp() {
@@ -97,15 +101,21 @@ fn external_only_hdmi_unplug_returns_to_edp() {
     s.manage(&mut sv);
     s.add_window(&mut sv);
     s.manage(&mut sv);
-    assert!(!s.state.wm.detached_outputs.is_empty() || s.state.wm.outputs.len() == 1);
+    assert!(
+        s.state.wm.outputs[0]
+            .workspace_list
+            .iter()
+            .any(|ws| ws.home_output.as_deref() == Some("eDP-1")),
+        "the disabled panel's workspace was merged with its home intact"
+    );
 
-    // Unplug HDMI: zero outputs left, workspaces detached and preserved.
+    // Unplug HDMI: zero outputs left, workspaces kept in the no-output pool.
     s.send(&mut sv, hdmi, EVT_OUT_REMOVED, vec![]);
     s.manage(&mut sv);
     s.check_consistent();
     assert_eq!(s.state.wm.outputs.len(), 0);
     assert!(
-        !s.state.wm.detached_outputs.is_empty(),
+        !s.state.wm.workspace_pool.is_empty(),
         "windows must survive the HDMI unplug"
     );
 
@@ -125,13 +135,13 @@ fn external_only_hdmi_unplug_returns_to_edp() {
         .sum();
     assert_eq!(total, 2, "both windows restored to eDP-1");
     assert!(
-        wm.detached_outputs.is_empty(),
-        "restored workspaces are no longer detached"
+        wm.workspace_pool.is_empty(),
+        "restored workspaces are no longer pooled"
     );
 }
 
 /// Restoring a re-added output returns to the workspace that had focus when
-/// it was detached, even if the detached list was reordered in between.
+/// it was pooled, even if the pool was reordered in between.
 #[test]
 fn detach_restore_keeps_the_focused_workspace_identity() {
     let (mut s, mut sv) = build();
@@ -162,12 +172,10 @@ fn detach_restore_keeps_the_focused_workspace_identity() {
     s.manage(&mut sv);
     s.check_consistent();
     assert!(s.state.wm.outputs.is_empty());
-    assert!(!s.state.wm.detached_outputs.is_empty());
+    assert!(!s.state.wm.workspace_pool.is_empty());
 
-    // A reorder while detached must not retarget the saved focus.
-    for detached in s.state.wm.detached_outputs.values_mut() {
-        detached.workspace_list.rotate_left(target_idx);
-    }
+    // A reorder while pooled must not retarget the saved focus.
+    s.state.wm.workspace_pool.rotate_left(target_idx);
 
     s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
     s.manage(&mut sv);
@@ -176,11 +184,11 @@ fn detach_restore_keeps_the_focused_workspace_identity() {
     let focused = output.focused_workspace_idx();
     assert_eq!(
         output.workspace_list[focused].id, target,
-        "the restored focus must be the detached workspace, not its old position"
+        "the restored focus must be the pooled workspace, not its old position"
     );
 }
 
-/// Detach (last output removed) then re-add by the same name: the
+/// Pool (last output removed) then re-add by the same name: the
 /// name-keyed restore path in layout::apply.
 #[test]
 fn detach_then_readd_same_name_restores_windows() {
@@ -265,11 +273,11 @@ fn hdmi_2k_unplug_restores_small_laptop_screen() {
     s.manage(&mut sv);
     s.check_consistent();
 
-    // Unplug HDMI: zero outputs, workspaces detached and preserved.
+    // Unplug HDMI: zero outputs, workspaces kept in the no-output pool.
     s.send(&mut sv, hdmi, EVT_OUT_REMOVED, vec![]);
     s.manage(&mut sv);
     assert_eq!(s.state.wm.outputs.len(), 0, "nothing left while laptop off");
-    assert!(!s.state.wm.detached_outputs.is_empty(), "windows preserved");
+    assert!(!s.state.wm.workspace_pool.is_empty(), "windows preserved");
 
     // Laptop screen comes back: the "back to the laptop panel" moment.
     s.add_output(&mut sv, "eDP-1", (0, 0), (1360, 768));
@@ -283,25 +291,27 @@ fn hdmi_2k_unplug_restores_small_laptop_screen() {
     let out = wm.outputs[0].rectangle;
     assert_eq!((out.width, out.height), (1360, 768));
 
-    let mut total = 0;
-    for ws in &wm.outputs[0].workspace_list {
-        for w in &ws.window_list {
-            total += 1;
-            let rect = w.geom.finish.unwrap_or(w.geom.current);
-            assert!(
-                rect.x >= out.x
-                    && rect.y >= out.y
-                    && rect.x + rect.width <= out.x + out.width
-                    && rect.y + rect.height <= out.y + out.height,
-                "window {total} {rect:?} overhangs the laptop {out:?}"
-            );
-        }
+    // Workspaces merge as objects, so only the restored focused workspace is
+    // on-screen; the others are stacked off it by design.
+    let mut focused_total = 0;
+    for window in &wm.outputs[0].workspace_list[wm.outputs[0].focused_workspace_idx()].window_list {
+        focused_total += 1;
+        let rect = window.geom.finish.unwrap_or(window.geom.current);
+        assert!(
+            rect.x >= out.x
+                && rect.y >= out.y
+                && rect.x + rect.width <= out.x + out.width
+                && rect.y + rect.height <= out.y + out.height,
+            "window {focused_total} {rect:?} overhangs the laptop {out:?}"
+        );
     }
+    let total: usize = wm.outputs[0]
+        .workspace_list
+        .iter()
+        .map(|ws| ws.window_list.len())
+        .sum();
     assert_eq!(total, 2, "both windows transferred back to the laptop");
-    assert!(
-        wm.detached_outputs.is_empty(),
-        "no detached workspaces left"
-    );
+    assert!(wm.workspace_pool.is_empty(), "no pooled workspaces left");
 }
 
 /// HDMI unplug and laptop re-enable in the SAME batch, before one manage:
@@ -343,7 +353,7 @@ fn unplug_and_readd_in_same_batch_returns_to_laptop() {
         .map(|ws| ws.window_list.len())
         .sum();
     assert_eq!(total, 2, "both windows transferred back to the laptop");
-    assert!(wm.detached_outputs.is_empty());
+    assert!(wm.workspace_pool.is_empty());
 }
 
 /// Regression: overview on a multi-display setup with different resolutions.
@@ -493,7 +503,7 @@ fn panel_off_then_suspend_returns_windows_to_the_focused_workspace() {
         .clone();
     crate::keybinding::dispatch_action(
         &mut s.state,
-        &crate::actions::KeybindingAction::FocusWindowRight,
+        &crate::actions::KeybindingAction::FocusWindowLeft,
     );
     s.manage(&mut sv);
     s.check_consistent();
@@ -595,9 +605,8 @@ fn resume_shows_the_window_that_was_focused() {
         .iter()
         .enumerate()
         .find_map(|(ws_idx, ws)| {
-            ws.window_list.iter().find_map(|w| {
-                (w.geom.former_output_name.as_deref() == Some("HDMI-A-1")).then_some(ws_idx)
-            })
+            (ws.home_output.as_deref() == Some("HDMI-A-1") && !ws.window_list.is_empty())
+                .then_some(ws_idx)
         })
         .expect("the external screen's window is back");
     assert_eq!(
@@ -608,9 +617,16 @@ fn resume_shows_the_window_that_was_focused() {
         was_focused,
         output.focused_workspace_idx()
     );
+    let focused = wm
+        .focused_window()
+        .expect("a window is focused")
+        .river_window
+        .clone();
+    let (_, focused_ws_idx, _) = wm.locate_window(&focused).expect("focused window is live");
     assert_eq!(
-        wm.focused_window()
-            .and_then(|w| w.geom.former_output_name.as_deref()),
+        wm.outputs[0].workspace_list[focused_ws_idx]
+            .home_output
+            .as_deref(),
         Some("HDMI-A-1"),
         "keyboard focus is on the window that was focused before suspend"
     );
@@ -643,7 +659,7 @@ fn detaching_an_output_prunes_its_mru_before_any_extra_manage() {
     s.manage(&mut sv); // the removal pass itself; no later manage before reading MRU
 
     assert!(s.state.wm.outputs.is_empty());
-    assert!(!s.state.wm.detached_outputs.is_empty(), "window preserved");
+    assert!(!s.state.wm.workspace_pool.is_empty(), "window preserved");
     assert!(
         !s.state.wm.mru.iter().any(|id| id == "detached"),
         "detached windows must not remain a FocusWindowLast/CycleFocus target"
@@ -693,8 +709,8 @@ fn workspace_identities_are_unique_across_outputs() {
     );
 }
 
-/// A detached output's workspaces come back with the identities they had, and
-/// a later output never reuses a detached workspace's identity.
+/// A pooled output's used workspace comes back with its identity, and a later
+/// output never reuses a pooled workspace's identity.
 #[test]
 fn workspace_identities_survive_detach_and_are_never_reused() {
     let (mut s, mut sv) = build();
@@ -704,20 +720,18 @@ fn workspace_identities_survive_detach_and_are_never_reused() {
 
     s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
     s.manage(&mut sv);
-    let detached_ids: Vec<_> = s.state.wm.outputs[0]
-        .workspace_list
-        .iter()
-        .map(|workspace| workspace.id)
-        .collect();
+    s.add_window(&mut sv);
+    s.manage(&mut sv);
+    let used_id = s.state.wm.outputs[0].workspace_list[0].id;
 
-    // Suspend: the last output is removed, so its workspaces are detached.
+    // Suspend: the last output is removed, so its workspaces are pooled.
     let edp = sv.output_id("eDP-1");
     s.send(&mut sv, edp, EVT_OUT_REMOVED, vec![]);
     s.manage(&mut sv);
     assert!(s.state.wm.outputs.is_empty());
 
-    // Resume on the same output name: the workspaces return with their
-    // identities intact.
+    // Resume on the same output name: the used workspace returns with its
+    // identity intact. The old empty tail is pruned rather than restored.
     s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
     s.manage(&mut sv);
     let restored_ids: Vec<_> = s.state.wm.outputs[0]
@@ -725,9 +739,9 @@ fn workspace_identities_survive_detach_and_are_never_reused() {
         .iter()
         .map(|workspace| workspace.id)
         .collect();
-    assert_eq!(
-        restored_ids, detached_ids,
-        "detach/restore keeps every workspace's identity"
+    assert!(
+        restored_ids.contains(&used_id),
+        "pool/restore keeps the used workspace's identity"
     );
 
     // A different output that appears later gets fresh identities, even
