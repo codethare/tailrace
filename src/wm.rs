@@ -292,6 +292,12 @@ impl WindowManager {
         }
         let mut workspace = source_output.workspace_list.remove(source.1);
         let id = workspace.id;
+        // An explicit move changes the output the compositor fullscreen
+        // belonged to, exactly like hotplug migration/restore. Release it and
+        // clear the latch so the next layout pass hands off to the new output.
+        for window in &mut workspace.window_list {
+            window.forget_output_state();
+        }
         if source_output.focused_workspace == id {
             // The moved workspace left the source showing whatever took its
             // place (the tail when it was the last ordinary workspace).
@@ -491,6 +497,8 @@ impl WindowManager {
             ws.focused_window_idx = source_focus;
             return;
         };
+        let will_move = window_idx < source_list.len();
+        let crosses_outputs = source.0 != target.0;
         move_window(
             &mut source_list,
             &mut source_focus,
@@ -498,6 +506,15 @@ impl WindowManager {
             &mut target_ws.focused_window_idx,
             window_idx,
         );
+        if will_move
+            && crosses_outputs
+            && let Some(moved_idx) = target_ws.focused_window_idx
+            && let Some(window) = target_ws.window_list.get_mut(moved_idx)
+        {
+            // Same explicit-output rule as the workspace move: release the
+            // old output's fullscreen handoff before the next layout pass.
+            window.forget_output_state();
+        }
         let ws = self.workspace_mut(source.0, source.1).unwrap();
         ws.window_list = source_list;
         ws.focused_window_idx = source_focus;

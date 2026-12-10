@@ -11,10 +11,22 @@ use crate::types::Workspace;
 use crate::wm::WindowManager;
 use crate::workspaces;
 
-/// Close windows whose close was requested in this manage sequence. Fullscreen
-/// release is *not* done here: `snap_to_finish` reconciles every window's
-/// fullscreen state against the compositor latch, so only a window that left
-/// fullscreen is exited.
+/// Close windows whose close was requested in this manage sequence.
+///
+/// The old catch-all exited fullscreen for closing and near-fullscreen-rect
+/// windows here; it was replaced per protected class:
+/// - client exit and manual toggle: `snap_to_finish` reconciliation
+///   (`window_fullscreen_requests_toggle_and_fill_output`,
+///   `a_manual_fullscreen_toggle_wins_over_the_rule_and_reload_does_not_replay`);
+/// - output removal/return: `forget_output_state` below
+///   (`removing_a_fullscreen_outputs_releases_its_handoff`);
+/// - overview: `overview::apply_borders`
+///   (`fullscreen_is_restored_after_cancelling_the_overview`);
+/// - scratchpad stash/show: `scratchpad::reset_scratchpad_window` and
+///   `hide_hidden` (`stash_clears_fullscreen_and_maximize_and_forces_floating`);
+/// - pooled/restored workspaces: `forget_fullscreen` in `wm`/`layout::apply`.
+///
+/// Regression tests live with those call sites; do not reintroduce a catch-all.
 pub(super) fn close_closing_windows(wm: &mut WindowManager, output_idx: usize) {
     for workspace in &mut wm.outputs[output_idx].workspace_list {
         for window in &mut workspace.window_list {
@@ -32,11 +44,7 @@ pub(super) fn close_closing_windows(wm: &mut WindowManager, output_idx: usize) {
 /// gone.
 fn forget_output_state(workspace: &mut Workspace) {
     for window in &mut workspace.window_list {
-        if window.geom.is_fullscreen {
-            window.river_window.exit_fullscreen();
-            window.geom.forget_fullscreen();
-        }
-        window.geom.forget_sent();
+        window.forget_output_state();
     }
 }
 
@@ -182,9 +190,27 @@ pub(super) fn restore_home_workspaces(wm: &mut WindowManager) -> bool {
                 .or_else(|| target.workspace_list.last().map(|workspace| workspace.id))
                 .unwrap_or(target.focused_workspace);
         }
-        if memory.is_some_and(|memory| memory.was_focused) {
+        // `output::add` focuses every new output. If the returning output
+        // contains the workspace that was focused before it appeared, global
+        // focus follows that workspace home; otherwise only an output that
+        // was in use at removal takes focus back. An unfocused returning
+        // output leaves the prior focus where it was.
+        let prior_focus = wm.outputs[target_idx].focus_before_add;
+        let prior_here = prior_focus.filter(|id| {
+            wm.outputs[target_idx]
+                .workspace_list
+                .iter()
+                .any(|workspace| workspace.id == *id)
+        });
+        if let Some(prior) = prior_here {
+            wm.outputs[target_idx].focused_workspace = prior;
             wm.focused_output_idx = Some(target_idx);
             wm.needs_pointer_warp = true;
+        } else if memory.is_some_and(|memory| memory.was_focused) {
+            wm.focused_output_idx = Some(target_idx);
+            wm.needs_pointer_warp = true;
+        } else if let Some((output_idx, _)) = prior_focus.and_then(|id| wm.locate_workspace(id)) {
+            wm.focused_output_idx = Some(output_idx);
         }
     }
     changed

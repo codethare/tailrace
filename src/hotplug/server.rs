@@ -375,6 +375,16 @@ pub(super) fn count_requests(server: &MiniServer, object: &ObjectId, opcode: u16
         .count()
 }
 
+/// `fullscreen` handoff requests seen on a window, in send order.
+pub(super) fn fullscreen_requests(server: &MiniServer, window: &ObjectId) -> Vec<String> {
+    server
+        .requests_for(window)
+        .into_iter()
+        .filter(|(_, op, _)| *op == REQ_WIN_FULLSCREEN)
+        .map(|(_, _, args)| args)
+        .collect()
+}
+
 /// `set_content_clip_box` request args seen on a window, in send order.
 pub(super) fn content_clips(server: &MiniServer, window: &ObjectId) -> Vec<String> {
     server

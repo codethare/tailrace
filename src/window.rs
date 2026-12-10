@@ -406,6 +406,17 @@ fn add_window(
                 .position(|output| output.name.as_deref() == Some(name))
         },
     );
+    let is_scratchpad = matches!(placement.home, WindowHome::Scratchpad);
+    // Presentation policy belongs here, with the domain state: a hidden
+    // scratchpad window is never presented fullscreen, and `open_maximized`
+    // is a tiled-only width (never applied to a floating or hidden window).
+    let proportion = if placement.is_maximized && !placement.is_floating && !is_scratchpad {
+        1.0
+    } else {
+        placement.proportion
+    };
+    let is_fullscreen = placement.is_fullscreen && !is_scratchpad;
+
     let (output_idx, workspace_idx) = match &placement.home {
         WindowHome::Scratchpad => (focused_output_idx, None),
         WindowHome::Workspace { output_idx, target } => {
@@ -424,7 +435,7 @@ fn add_window(
     // rect) so the first manage pass moves them into place.
     let rightmost = common::initial_rectangle(output.non_exclusive, &config);
     let floating_rect = if placement.is_floating {
-        common::center_rectangle(output.non_exclusive, &config, placement.proportion)
+        common::center_rectangle(output.non_exclusive, &config, proportion)
     } else {
         rightmost
     };
@@ -433,9 +444,9 @@ fn add_window(
     start_rect.x = output.non_exclusive.x + output.non_exclusive.width;
 
     let river_node = pending.river_window.get_node(qh, ());
-    let mut geom = WindowGeom::new(placement.proportion, start_rect);
+    let mut geom = WindowGeom::new(proportion, start_rect);
     geom.is_floating = placement.is_floating;
-    geom.is_fullscreen = placement.is_fullscreen;
+    geom.is_fullscreen = is_fullscreen;
     geom.floating = floating_rect;
     geom.capture_sessions = pending.capture_sessions;
     geom.bounds = placement.bounds;
@@ -446,7 +457,7 @@ fn add_window(
         river_window: pending.river_window,
         river_node,
         geom,
-        is_scratchpad: workspace_idx.is_none(),
+        is_scratchpad,
     };
 
     let Some(workspace_idx) = workspace_idx else {

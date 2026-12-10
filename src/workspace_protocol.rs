@@ -126,6 +126,13 @@ pub struct WorkspaceProtocol {
 }
 
 impl WorkspaceProtocol {
+    /// Whether a request is waiting for the next manage sequence. The manage
+    /// loop checks this before ending an interaction that would otherwise
+    /// consume the intent without a layout pass.
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     fn workspace_id(&self, proxy: &RiverWorkspaceV1) -> Option<WorkspaceId> {
         self.groups
             .iter()

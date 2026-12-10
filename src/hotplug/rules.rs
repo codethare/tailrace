@@ -281,15 +281,6 @@ fn rule_with_fullscreen(app_id: &str) -> WindowRule {
     }
 }
 
-fn fullscreen_requests(server: &MiniServer, window: &ObjectId) -> Vec<String> {
-    server
-        .requests_for(window)
-        .into_iter()
-        .filter(|(_, op, _)| *op == REQ_WIN_FULLSCREEN)
-        .map(|(_, _, args)| args)
-        .collect()
-}
-
 /// A rule sets the fullscreen state even for a window on a background output,
 /// but the compositor handoff waits until that window is globally focused.
 /// Focusing the other output must hand it off even though the fullscreen

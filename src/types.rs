@@ -159,6 +159,19 @@ impl WindowGeom {
     }
 }
 
+impl Window {
+    /// Forget compositor state that described the output this window is
+    /// leaving: release a fullscreen handoff, drop the latch and the informed
+    /// cache, and force the next pass to resend geometry/clip/borders.
+    pub fn forget_output_state(&mut self) {
+        if self.geom.is_fullscreen {
+            self.river_window.exit_fullscreen();
+        }
+        self.geom.forget_fullscreen();
+        self.geom.forget_sent();
+    }
+}
+
 pub struct Window {
     pub river_window: RiverWindowV1,
     pub river_node: RiverNodeV1,
@@ -296,6 +309,10 @@ pub struct Output {
     /// Output rectangle minus exclusive zone (e.g. bars).
     pub non_exclusive: Rectangle,
     pub is_removed: bool,
+    /// The globally focused workspace immediately before this output was
+    /// added. Restoration uses it to put focus back when a returning output
+    /// was not focused when it went away.
+    pub focus_before_add: Option<WorkspaceId>,
 }
 
 impl Output {

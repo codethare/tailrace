@@ -75,6 +75,111 @@ fn unplug_hdmi_while_edp_present() {
     s.check_consistent();
 }
 
+/// Output removal is a fullscreen-release path: the compositor fullscreen
+/// belonged to the removed output's group, so the window's handoff latch must
+/// be cleared (and the old handoff released) while its fullscreen state stays.
+#[test]
+fn removing_a_fullscreen_outputs_releases_its_handoff() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    let out_a = s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.add_window(&mut sv);
+    s.manage(&mut sv);
+    let out_b = s.add_output(&mut sv, "B", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let win = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleFullscreen,
+    );
+    s.manage(&mut sv);
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_b:?}")],
+        "setup: the fullscreen window is handed to B"
+    );
+
+    sv.clear_request_log();
+    s.send(&mut sv, out_b, EVT_OUT_REMOVED, vec![]);
+    s.manage(&mut sv);
+    s.check_consistent();
+
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_EXIT_FULLSCREEN),
+        1,
+        "removal must release the removed output's compositor handoff"
+    );
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_a:?}")],
+        "focus follows the merged window, which is handed off to the surviving output"
+    );
+    let window = s.state.wm.outputs[0]
+        .workspace_list
+        .iter()
+        .find(|workspace| workspace.home_output.as_deref() == Some("B"))
+        .and_then(|workspace| workspace.window_list.first())
+        .expect("the fullscreen window merged into the surviving output");
+    assert!(
+        window.geom.is_fullscreen,
+        "the WM fullscreen state survives the output removal"
+    );
+    assert!(
+        window.geom.handoff_fullscreen,
+        "the surviving output receives a fresh handoff"
+    );
+}
+
+/// The no-output pool restore is the other output-change path: the window
+/// leaves the compositor's old output with the last display, so restoring it
+/// must release the stale handoff and hand fullscreen to the returned output.
+#[test]
+fn restoring_the_last_output_rehands_fullscreen() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    let out_a = s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let win = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleFullscreen,
+    );
+    s.manage(&mut sv);
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_a:?}")],
+        "setup: the fullscreen window is handed to A"
+    );
+
+    sv.clear_request_log();
+    s.send(&mut sv, out_a, EVT_OUT_REMOVED, vec![]);
+    s.manage(&mut sv);
+    assert!(s.state.wm.outputs.is_empty());
+    assert!(
+        !s.state.wm.workspace_pool.is_empty(),
+        "the window is pooled"
+    );
+
+    let out_a2 = s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.check_consistent();
+
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_a2:?}")],
+        "the returned output receives a fresh fullscreen handoff"
+    );
+}
+
 /// External-only setup: plugging HDMI removes eDP-1 (its workspaces merge),
 /// unplugging HDMI leaves zero outputs (the pool), then eDP-1 reappears and windows are
 /// restored. This is the reported crash: "back on eDP-1 after HDMI unplug".
@@ -138,6 +243,52 @@ fn external_only_hdmi_unplug_returns_to_edp() {
         wm.workspace_pool.is_empty(),
         "restored workspaces are no longer pooled"
     );
+}
+
+/// A returning output that was not in use when it went away must not steal
+/// global focus from the output the user is on. `output::add` focuses every new
+/// output, so restoration has to put the prior focus back when it was not the
+/// returning output's.
+#[test]
+fn re_adding_an_unfocused_output_restores_the_prior_global_focus() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+
+    s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    s.add_window(&mut sv);
+    s.manage(&mut sv);
+    let b = s.add_output(&mut sv, "B", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+    assert_eq!(
+        s.state.wm.focused_output_idx,
+        Some(1),
+        "a newly attached output is focused"
+    );
+
+    // Go back to A, then unplug B while it is not in use.
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::FocusOutputLeft,
+    );
+    s.manage(&mut sv);
+    assert_eq!(s.state.wm.focused_output_idx, Some(0));
+    s.send(&mut sv, b, EVT_OUT_REMOVED, vec![]);
+    s.manage(&mut sv);
+    assert_eq!(s.state.wm.focused_output_idx, Some(0));
+
+    // B returns: it was not focused at removal, so A keeps the keyboard.
+    s.add_output(&mut sv, "B", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+    assert_eq!(s.state.wm.outputs.len(), 2);
+    assert_eq!(
+        s.state.wm.focused_output_idx,
+        Some(0),
+        "the returning output must not steal focus from A"
+    );
+    s.check_consistent();
 }
 
 /// Restoring a re-added output returns to the workspace that had focus when

@@ -140,6 +140,22 @@ fn parse(content: &str) -> Result<Config, toml::de::Error> {
             }
             _ => {}
         }
+        // A numeric workspace target is a 1-based position, exactly like
+        // `window_rules.open_on_workspace`: zero would silently resolve to a
+        // no-op.
+        match &binding.action {
+            KeybindingAction::FocusWorkspaceNumber(0) => {
+                return Err(toml::de::Error::custom(format!(
+                    "keybindings[{idx}].action.focus_workspace_number = 0 is not a workspace (positions are 1-based)"
+                )));
+            }
+            KeybindingAction::MoveWindowToWorkspaceNumber(0) => {
+                return Err(toml::de::Error::custom(format!(
+                    "keybindings[{idx}].action.move_window_to_workspace_number = 0 is not a workspace (positions are 1-based)"
+                )));
+            }
+            _ => {}
+        }
         let name = match &binding.action {
             KeybindingAction::FocusWorkspaceName(name)
             | KeybindingAction::MoveWindowToWorkspaceName(name) => name,
@@ -278,6 +294,35 @@ mod tests {
             "dynamic positions have no ten-workspace cap"
         );
         assert!(parse(&rule(999)).is_ok());
+    }
+
+    /// Numeric workspace bindings are 1-based positions too; zero must be
+    /// rejected at parse time with an error naming the key, not become a
+    /// silent no-op.
+    #[test]
+    fn numeric_workspace_bindings_reject_zero() {
+        let binding = |action: &str| {
+            format!("[[keybindings]]\nkey = \"x\"\nmodifiers = []\naction = {{ {action} }}\n")
+        };
+
+        let err =
+            parse(&binding("focus_workspace_number = 0")).expect_err("zero is not a workspace");
+        assert!(
+            err.to_string().contains("focus_workspace_number"),
+            "the error must name the key: {err}"
+        );
+        let err = parse(&binding("move_window_to_workspace_number = 0"))
+            .expect_err("zero is not a workspace");
+        assert!(
+            err.to_string().contains("move_window_to_workspace_number"),
+            "the error must name the key: {err}"
+        );
+        assert!(parse(&binding("focus_workspace_number = 1")).is_ok());
+        assert!(parse(&binding("move_window_to_workspace_number = 10")).is_ok());
+        assert!(
+            parse(&binding("move_window_to_workspace_number = 11")).is_ok(),
+            "positions have no upper bound"
+        );
     }
 
     /// Workspace names are declared by `[[workspace]]`; a binding or a rule

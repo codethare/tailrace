@@ -40,6 +40,7 @@ pub fn add(
         layer_shell.map(|layer_shell| layer_shell.get_output(&river_output, qh, ()));
 
     let had_previous_output = !wm.outputs.is_empty();
+    let focus_before_add = wm.focused_workspace_id();
     let workspace_list = wm.new_output_workspaces();
     let focused_workspace = workspace_list[0].id;
     wm.outputs.push(Output {
@@ -52,6 +53,7 @@ pub fn add(
         rectangle: Rectangle::default(),
         non_exclusive: Rectangle::default(),
         is_removed: false,
+        focus_before_add,
     });
     let new_idx = wm.outputs.len() - 1;
     wm.focused_output_idx = Some(new_idx);

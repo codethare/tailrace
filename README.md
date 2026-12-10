@@ -155,7 +155,8 @@ proportion of the output in `(0, 1]`, as at the top level) and `min_width` /
 `max_width` (content pixels, overriding the client's own size hint; zero means
 no bound). For each field the first matching rule that sets it wins;
 `floating`, `scratchpad`, `open_fullscreen` and `open_maximized` are any-match.
-Zero for a number `open_on_workspace`, a workspace name nothing declares, a
+Zero for a number `open_on_workspace`, a numeric `focus_workspace_number` /
+`move_window_to_workspace_number` binding, a workspace name nothing declares, a
 negative `min_width` / `max_width`, or a `min_width` greater than the
 `max_width` beside it is a parse error. A position past the end of the list is
 valid and uses the trailing empty workspace.

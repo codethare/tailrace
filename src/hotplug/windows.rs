@@ -81,16 +81,6 @@ fn fullscreen_window_sends_no_border_and_zero_origin_clip() {
     );
 }
 
-/// The `fullscreen` requests (opcode 19) sent for a window, as raw logged args.
-fn fullscreen_requests(server: &MiniServer, window: &ObjectId) -> Vec<String> {
-    server
-        .requests_for(window)
-        .into_iter()
-        .filter(|(_, op, _)| *op == 19)
-        .map(|(_, _, args)| args)
-        .collect()
-}
-
 /// window.rs: a client-side fullscreen request fills the window's output and
 /// the inverse request restores the tiled layout.
 #[test]
@@ -152,9 +142,136 @@ fn window_fullscreen_requests_toggle_and_fill_output() {
             .is_fullscreen,
         "exit_fullscreen_requested must clear the flag"
     );
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_EXIT_FULLSCREEN),
+        1,
+        "clearing the flag must release the compositor handoff, not just the WM state"
+    );
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_INFORM_NOT_FULLSCREEN),
+        1,
+        "the client is told once that it is no longer fullscreen"
+    );
     assert!(
         fullscreen_requests(&sv, &win).is_empty(),
         "a window that left fullscreen must not be re-handed to the compositor"
+    );
+}
+
+/// An explicit workspace move must release the handoff latch. The workspace
+/// keeps `is_fullscreen`, but the compositor fullscreen belonged to the old
+/// output; the next layout pass has to hand it off to the new one.
+#[test]
+fn moving_a_fullscreen_workspace_to_another_output_releases_and_rehands_fullscreen() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+    let out_a = s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let out_b = s.add_output(&mut sv, "B", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::FocusOutputLeft,
+    );
+    s.manage(&mut sv);
+    let win = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleFullscreen,
+    );
+    s.manage(&mut sv);
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_a:?}")],
+        "setup: the fullscreen window is handed to A"
+    );
+
+    sv.clear_request_log();
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::MoveWorkspaceToOutputRight,
+    );
+    s.manage(&mut sv);
+
+    assert_eq!(s.state.wm.focused_output_idx, Some(1), "focus follows it");
+    assert!(
+        s.state.wm.outputs[1].workspace_list[0].window_list[0]
+            .geom
+            .is_fullscreen,
+        "the workspace keeps its fullscreen state"
+    );
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_EXIT_FULLSCREEN),
+        1,
+        "the old output's compositor handoff must be released"
+    );
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_b:?}")],
+        "the new output must receive the compositor fullscreen handoff"
+    );
+}
+
+/// The cross-output window move is the other explicit path that changes a
+/// window's output; it must reset the same latch.
+#[test]
+fn moving_a_fullscreen_window_to_another_output_releases_and_rehands_fullscreen() {
+    let (mut s, mut sv) = build();
+    s.add_seat(&mut sv);
+    s.manage(&mut sv);
+    s.manage(&mut sv);
+    let out_a = s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
+    s.manage(&mut sv);
+    let out_b = s.add_output(&mut sv, "B", (1920, 0), (1920, 1080));
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::FocusOutputLeft,
+    );
+    s.manage(&mut sv);
+    let win = s.add_window(&mut sv);
+    s.manage(&mut sv);
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::ToggleFullscreen,
+    );
+    s.manage(&mut sv);
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_a:?}")],
+        "setup: the fullscreen window is handed to A"
+    );
+
+    sv.clear_request_log();
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::MoveWindowToOutputRight,
+    );
+    s.manage(&mut sv);
+
+    assert_eq!(
+        s.state.wm.outputs[1].workspace_list[0].window_list.len(),
+        1,
+        "the window moved to B's focused workspace"
+    );
+    assert!(
+        s.state.wm.outputs[1].workspace_list[0].window_list[0]
+            .geom
+            .is_fullscreen,
+        "the window keeps its fullscreen state"
+    );
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_EXIT_FULLSCREEN),
+        1,
+        "the old output's compositor handoff must be released"
+    );
+    assert_eq!(
+        fullscreen_requests(&sv, &win),
+        vec![format!("o{out_b:?}")],
+        "the new output must receive the compositor fullscreen handoff"
     );
 }
 

@@ -492,7 +492,7 @@ fn hidden_events_update_state_and_ignore_fullscreen() {
 #[test]
 fn stash_clears_fullscreen_and_maximize_and_forces_floating() {
     let (mut s, mut sv) = setup();
-    add_titled(&mut s, &mut sv, "full");
+    let win = add_titled(&mut s, &mut sv, "full");
     crate::keybinding::dispatch_action(
         &mut s.state,
         &crate::actions::KeybindingAction::ToggleFullscreen,
@@ -504,11 +504,17 @@ fn stash_clears_fullscreen_and_maximize_and_forces_floating() {
             .is_fullscreen
     );
 
+    sv.clear_request_log();
     stash(&mut s, &mut sv);
     let hidden = &s.state.wm.scratchpad[0];
     assert!(!hidden.geom.is_fullscreen);
     assert!(!hidden.geom.is_maximized_to_edges);
     assert!(hidden.geom.is_floating);
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_EXIT_FULLSCREEN),
+        1,
+        "stashing must release the compositor fullscreen handoff"
+    );
 }
 
 #[test]

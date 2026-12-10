@@ -418,10 +418,28 @@ pub fn manage(state: &mut AppData) {
     // Workspace-protocol requests are intents queued by the event handlers.
     // Apply them at the start of the sequence; a batch moves workspaces before
     // activating one, so move-then-activate has a defined result.
+    //
+    // A request that arrives during the overview or a pointer/touch action
+    // would otherwise be consumed with no layout pass: focus and workspace
+    // state change while the old pass's geometry and protocol projection stay
+    // stale. End the overview first (the activation must win over its saved
+    // focus), then settle the consumed intents below like any action.
+    if state.workspace_protocol.has_pending() && state.wm.overview_state.is_some() {
+        crate::overview::cancel(state);
+    }
     let applied_intents =
         crate::workspace_protocol::apply_intents(&mut state.wm, &mut state.workspace_protocol);
-    if applied_intents && matches!(state.wm.status, Status::Layout | Status::None) {
-        state.wm.status = Status::Layout;
+    if applied_intents {
+        // `layout::apply` only commits targets; `update` is what recomputes
+        // offsets for the newly focused workspace and prunes/re-tails lists
+        // after an assignment. Actions do this before requesting manage; an
+        // intent has to do it here.
+        crate::layout::update(&mut state.wm);
+        // Setup-bindings and exit own their state machine; leave those alone
+        // (the former moves to Layout itself, the latter is terminating).
+        if !matches!(state.wm.status, Status::SetupBindings | Status::Exit) {
+            state.wm.status = Status::Layout;
+        }
     }
 
     match state.wm.status.clone() {

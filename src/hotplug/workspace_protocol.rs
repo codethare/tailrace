@@ -155,6 +155,15 @@ fn count_requests_since(server: &MiniServer, object: &ObjectId, opcode: u16, mar
         .count()
 }
 
+fn last_set_state(server: &MiniServer, object: &ObjectId) -> Option<String> {
+    server
+        .requests_for(object)
+        .into_iter()
+        .rev()
+        .find(|(_, opcode, _)| *opcode == REQ_WS_SET_STATE)
+        .map(|(_, _, args)| args)
+}
+
 fn request_position(server: &MiniServer, object: &ObjectId, opcode: u16) -> Option<usize> {
     server
         .request_log
@@ -654,6 +663,151 @@ fn activate_and_assign_requests_have_defined_focus_semantics() {
         "the activate then focuses the moved workspace's output"
     );
     assert_eq!(s.state.wm.outputs[1].focused_workspace, batch_workspace);
+}
+
+/// Setup for the intent-timing tests: one output with two used workspaces and
+/// a tail, focused on the first. Returns (workspace 2 proxy, window on it).
+fn two_used_workspaces(s: &mut Session, sv: &mut MiniServer) -> (ObjectId, ObjectId) {
+    let output = s.add_output(sv, "A", (0, 0), (1920, 1080));
+    manage_layout(s, sv);
+    s.add_window(sv); // workspace 1
+    manage_layout(s, sv);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(2));
+    manage_layout(s, sv);
+    let win = s.add_window(sv); // consumes the tail: workspace 2
+    manage_layout(s, sv);
+    crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::FocusWorkspaceNumber(1));
+    manage_layout(s, sv);
+
+    let group = group_for_output(sv, &output).expect("one group for A");
+    let proxy = export_currently_named(sv, &group, "2")
+        .expect("the used workspace is exported at position 2")
+        .object;
+    (proxy, win)
+}
+
+/// An activate intent changes focus/workspace identity, so it must run the
+/// layout update that recomputes strip offsets (not only `layout::apply`),
+/// then publish the settled active state in the same manage sequence.
+#[test]
+fn a_consumed_activate_recomputes_offsets_and_publishes_after_settle() {
+    let (mut s, mut sv, _seat) = export_scene();
+    let (proxy, win) = two_used_workspaces(&mut s, &mut sv);
+    let on_screen_y = s.state.wm.outputs[0].workspace_list[0].window_list[0]
+        .geom
+        .current
+        .y;
+    let output_height = s.state.wm.outputs[0].rectangle.height;
+    let before = s.state.wm.outputs[0].workspace_list[1].window_list[0]
+        .geom
+        .current;
+    assert_eq!(
+        before.y,
+        on_screen_y + output_height,
+        "setup: workspace 2 is stacked below the focused workspace"
+    );
+
+    s.send(&mut sv, proxy.clone(), EVT_WS_ACTIVATE, vec![]);
+    manage_layout(&mut s, &mut sv);
+
+    assert_eq!(s.state.wm.focused_output_idx, Some(0));
+    assert_eq!(
+        s.state.wm.outputs[0].workspace_list[1].window_list[0]
+            .geom
+            .current
+            .y,
+        on_screen_y,
+        "activation must move the selected workspace on-screen"
+    );
+    assert_eq!(
+        last_set_state(&sv, &proxy).as_deref(),
+        Some("u1"),
+        "the active state must be published after the layout pass settles"
+    );
+    let _ = win;
+}
+
+/// The overview owns the pass until it ends. An activate arriving meanwhile
+/// must not be consumed with no layout pass: it ends the overview and settles
+/// in the same manage sequence, then publishes.
+#[test]
+fn an_activate_during_overview_settles_and_publishes() {
+    let (mut s, mut sv, _seat) = export_scene();
+    let (proxy, _win) = two_used_workspaces(&mut s, &mut sv);
+    let on_screen_y = s.state.wm.outputs[0].workspace_list[0].window_list[0]
+        .geom
+        .current
+        .y;
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::EnterOverview,
+    );
+    assert!(s.state.wm.overview_state.is_some(), "setup: overview open");
+
+    s.send(&mut sv, proxy.clone(), EVT_WS_ACTIVATE, vec![]);
+    manage_layout(&mut s, &mut sv);
+
+    assert!(
+        s.state.wm.overview_state.is_none(),
+        "the activation must end the overview rather than be consumed inside it"
+    );
+    assert_eq!(
+        s.state.wm.outputs[0].focused_workspace_idx(),
+        1,
+        "the activated workspace is focused"
+    );
+    assert_eq!(
+        s.state.wm.outputs[0].workspace_list[1].window_list[0]
+            .geom
+            .current
+            .y,
+        on_screen_y,
+        "the grid geometry must be replaced by the settled strip layout"
+    );
+    assert_eq!(
+        last_set_state(&sv, &proxy).as_deref(),
+        Some("u1"),
+        "the active state must be published after the layout pass settles"
+    );
+}
+
+/// A pointer action also owns the pass. An activate must end it, settle the
+/// layout and publish instead of being consumed with no layout pass.
+#[test]
+fn an_activate_during_a_pointer_action_settles_and_publishes() {
+    let (mut s, mut sv, _seat) = export_scene();
+    let (proxy, _win) = two_used_workspaces(&mut s, &mut sv);
+    let on_screen_y = s.state.wm.outputs[0].workspace_list[0].window_list[0]
+        .geom
+        .current
+        .y;
+    let seat = s.state.seats[0].river_seat.clone();
+    s.state.wm.status = crate::types::Status::PointerAction {
+        action: crate::actions::PointerAction::MoveWindow,
+        seat,
+    };
+
+    s.send(&mut sv, proxy.clone(), EVT_WS_ACTIVATE, vec![]);
+    manage_layout(&mut s, &mut sv);
+
+    assert_eq!(
+        s.state.wm.outputs[0].focused_workspace_idx(),
+        1,
+        "the activated workspace is focused"
+    );
+    assert_eq!(
+        s.state.wm.outputs[0].workspace_list[1].window_list[0]
+            .geom
+            .current
+            .y,
+        on_screen_y,
+        "the layout must settle after the intent"
+    );
+    assert_eq!(
+        last_set_state(&sv, &proxy).as_deref(),
+        Some("u1"),
+        "the active state must be published after the layout pass settles"
+    );
 }
 
 #[test]

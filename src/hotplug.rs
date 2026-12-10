@@ -184,8 +184,8 @@ mod server;
 mod session;
 
 use server::{
-    MiniServer, children_with_interface, content_clips, count_requests, node_positions,
-    pointer_binding_objects,
+    MiniServer, children_with_interface, content_clips, count_requests, fullscreen_requests,
+    node_positions, pointer_binding_objects,
 };
 use session::{Session, build};
 

@@ -235,7 +235,7 @@ fn fullscreen_is_restored_after_cancelling_the_overview() {
     s.manage(&mut sv);
     s.add_output(&mut sv, "A", (0, 0), (1920, 1080));
     s.manage(&mut sv);
-    s.add_window(&mut sv);
+    let win = s.add_window(&mut sv);
     s.manage(&mut sv);
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::ToggleFullscreen);
     s.manage(&mut sv);
@@ -245,8 +245,14 @@ fn fullscreen_is_restored_after_cancelling_the_overview() {
             .is_fullscreen
     );
 
+    sv.clear_request_log();
     crate::keybinding::dispatch_action(&mut s.state, &KeybindingAction::EnterOverview);
     s.manage(&mut sv);
+    assert_eq!(
+        count_requests(&sv, &win, REQ_WIN_EXIT_FULLSCREEN),
+        1,
+        "entering the overview must release the compositor fullscreen handoff"
+    );
     let ov = s.state.wm.overview_state.as_ref().expect("overview open");
     assert!(
         ov.entries[0].was_fullscreen,

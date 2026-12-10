@@ -38,6 +38,10 @@ pub struct WindowPlacement {
     pub home: WindowHome,
     pub is_floating: bool,
     pub is_fullscreen: bool,
+    /// The rule asked for the tiled column width to fill the strip. The
+    /// caller applies it only to tiled, non-scratchpad windows.
+    pub is_maximized: bool,
+    /// The configured column width, before the caller applies `is_maximized`.
     pub proportion: f32,
     pub bounds: ContentBounds,
 }
@@ -97,45 +101,36 @@ pub fn resolve(
     }
     let is_floating = is_floating || query.has_parent || is_scratchpad;
 
-    // A scratchpad window is hidden, so fullscreen and maximized describe
-    // nothing. A floating window can be fullscreen, but maximizing is defined
-    // as the tiled column width and does not apply to it.
-    if is_scratchpad {
-        return WindowPlacement {
-            home: WindowHome::Scratchpad,
-            is_floating,
-            is_fullscreen: false,
-            proportion: configured_proportion,
-            bounds,
-        };
-    }
-    let proportion = if is_maximized && !is_floating {
-        1.0
+    // Keep the raw rule choices here: whether a hidden scratchpad window may
+    // present fullscreen, or whether maximized applies to a floating window,
+    // is presentation policy owned by the caller via `Window::is_scratchpad`.
+    let home = if is_scratchpad {
+        WindowHome::Scratchpad
     } else {
-        configured_proportion
+        // A named workspace carries its preferred output so an absent output
+        // can fall back to the focused one while the name still resolves by
+        // identity. An explicit `open_on_output` does not split a named
+        // workspace: the name is bound to one `WorkspaceId`.
+        let target = open_on_workspace.cloned();
+        let name_output = match &target {
+            Some(WorkspaceTarget::Name(name)) => config
+                .declared_workspace(name)
+                .and_then(|workspace| workspace.output.as_deref()),
+            _ => None,
+        };
+        let output_name = name_output.or(open_on_output);
+        let output_idx = output_name
+            .and_then(output_index)
+            .unwrap_or(focused_output_idx);
+        WindowHome::Workspace { output_idx, target }
     };
-
-    // A named workspace carries its preferred output so an absent output can
-    // fall back to the focused one while the name still resolves by identity.
-    // An explicit `open_on_output` does not split a named workspace: the name
-    // is bound to one `WorkspaceId`.
-    let target = open_on_workspace.cloned();
-    let name_output = match &target {
-        Some(WorkspaceTarget::Name(name)) => config
-            .declared_workspace(name)
-            .and_then(|workspace| workspace.output.as_deref()),
-        _ => None,
-    };
-    let output_name = name_output.or(open_on_output);
-    let output_idx = output_name
-        .and_then(output_index)
-        .unwrap_or(focused_output_idx);
 
     WindowPlacement {
-        home: WindowHome::Workspace { output_idx, target },
+        home,
         is_floating,
         is_fullscreen,
-        proportion,
+        is_maximized,
+        proportion: configured_proportion,
         bounds,
     }
 }
@@ -249,6 +244,7 @@ mod tests {
                     home: home(1, None),
                     is_floating: true,
                     is_fullscreen: false,
+                    is_maximized: false,
                     proportion: 0.25,
                     bounds: ContentBounds {
                         min_width: 100,
@@ -267,6 +263,7 @@ mod tests {
                     home: home(1, Some(WorkspaceTarget::Name("chat".into()))),
                     is_floating: false,
                     is_fullscreen: false,
+                    is_maximized: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
@@ -281,6 +278,7 @@ mod tests {
                     home: home(0, Some(WorkspaceTarget::Name("chat".into()))),
                     is_floating: false,
                     is_fullscreen: false,
+                    is_maximized: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
@@ -295,6 +293,7 @@ mod tests {
                     home: home(0, Some(WorkspaceTarget::Number(0))),
                     is_floating: false,
                     is_fullscreen: false,
+                    is_maximized: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
@@ -309,6 +308,7 @@ mod tests {
                     home: WindowHome::Scratchpad,
                     is_floating: true,
                     is_fullscreen: false,
+                    is_maximized: false,
                     proportion: 0.25,
                     bounds: ContentBounds {
                         min_width: 100,
@@ -332,12 +332,13 @@ mod tests {
                     home: home(0, None),
                     is_floating: true,
                     is_fullscreen: false,
+                    is_maximized: false,
                     proportion: Config::default().default_window_width,
                     bounds: ContentBounds::default(),
                 },
             },
             Case {
-                name: "open_maximized and open_fullscreen are any-match",
+                name: "open_maximized and open_fullscreen are any-match raw choices",
                 rules: vec![maximized, fullscreen],
                 workspaces: vec![],
                 focused_output: 0,
@@ -346,12 +347,13 @@ mod tests {
                     home: home(0, None),
                     is_floating: false,
                     is_fullscreen: true,
-                    proportion: 1.0,
+                    is_maximized: true,
+                    proportion: 0.25,
                     bounds: ContentBounds::default(),
                 },
             },
             Case {
-                name: "open_maximized is ignored for floating windows, fullscreen is honored",
+                name: "floating windows keep the raw fullscreen and maximized choices",
                 rules: vec![floating_fullscreen],
                 workspaces: vec![],
                 focused_output: 0,
@@ -360,12 +362,13 @@ mod tests {
                     home: home(0, None),
                     is_floating: true,
                     is_fullscreen: true,
+                    is_maximized: true,
                     proportion: 0.25,
                     bounds: ContentBounds::default(),
                 },
             },
             Case {
-                name: "scratchpad ignores fullscreen and maximized",
+                name: "a scratchpad keeps the raw choices for the caller to suppress",
                 rules: vec![scratch_fullscreen],
                 workspaces: vec![],
                 focused_output: 0,
@@ -373,7 +376,8 @@ mod tests {
                 expected: WindowPlacement {
                     home: WindowHome::Scratchpad,
                     is_floating: true,
-                    is_fullscreen: false,
+                    is_fullscreen: true,
+                    is_maximized: true,
                     proportion: 0.25,
                     bounds: ContentBounds::default(),
                 },
