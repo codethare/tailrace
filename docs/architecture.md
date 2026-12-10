@@ -20,6 +20,7 @@ it; `README.md` covers user-facing behaviour.
 | `ctl.rs` | Control socket: window snapshot, the `focus` verb, socket permissions and the uid check |
 | `app.rs` | `AppData` (protocol globals + binding lists), registry binds, `manage()` |
 | `wm.rs`, `types.rs` | Derived state: outputs, workspaces, windows, status, config |
+| `workspace_protocol.rs` | Optional `river-workspace-v1` projection: one group per output, activate/assign intents, reconciled inside the manage sequence |
 | `window.rs`, `output.rs`, `seat.rs` | Event handlers for the three river global objects |
 | `layout/` | Geometry: `update` (targets), `apply`/`snap_to_finish` (commit), `focus.rs` (borders, focus, raise), `migrate.rs` (output hotplug) |
 | `keybinding/` | Default tables (`defaults.rs`), parsing/setup (`keybinding.rs`), action dispatch (`dispatch.rs`) |

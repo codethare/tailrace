@@ -37,6 +37,7 @@ protocol. A port of [rill-ed](https://github.com/codethare/rill-ed) (Zig) with
 * A window's own minimum/maximum width is honoured, so a client is never squeezed into a slot it cannot render in
 * Preset column widths, cycled with one key; center, expand and maximize-to-edges on demand
 * Named workspaces, and moving a workspace to another output
+* Workspace state exposed to bars and workspace switchers through `river-workspace-v1` when the compositor advertises it; activate and assign requests work from them
 * Focus follows the mouse pointer (opt-in, sloppy focus)
 * Overflow indicator: when focus moves and the workspace has windows
   off-screen, a thin line hugging the top edge of the output shows the strip and

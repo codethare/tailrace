@@ -32,18 +32,20 @@ v7: `river_seat_v1.notify_next_keyboard_input` and the matching
 The xkb bindings and layer shell protocols still match the v0.4.8 release
 byte-for-byte. Because v7 is newer than the v0.4.8 release, tailrace requires
 River `main` at `dba7e0e` or later advertising `river_window_manager_v1` v7;
-`river-workspace-v1` remains optional until tailrace consumes it. Bind
-versions are taken from the generated interfaces, never written by hand.
+`river-workspace-v1` is optional: tailrace projects its dynamic workspaces when
+the global is advertised and behaves unchanged without it. Bind versions are
+taken from the generated interfaces, never written by hand.
 
 Newer additions are vendored and used: window capture-session counts, dimension
 bounds, v6 touch operations, client-requested interactive move/resize,
-capabilities and the clip box. Still deliberately unused: the content clip box
-(river positions the border frame at the node origin, so a clip that cuts the
-left or top edge offsets it; `set_clip_box` is used instead), xkb modifier
-watching (`river_xkb_bindings_seat_v1.modifiers_watch`), output capture-session
-counts, `set_presentation_mode`, v7 `notify_next_keyboard_input`, the
-`river_workspace_v1` family, and the xdg-shell requests tailrace ignores
-(maximize, minimize, window menu, `use_csd`, decoration surfaces).
+capabilities, the clip box and workspace exposure. Still deliberately unused:
+the content clip box (river positions the border frame at the node origin, so a
+clip that cuts the left or top edge offsets it; `set_clip_box` is used
+instead), xkb modifier watching
+(`river_xkb_bindings_seat_v1.modifiers_watch`), output capture-session counts,
+`set_presentation_mode`, v7 `notify_next_keyboard_input`, and the xdg-shell
+requests tailrace ignores (maximize, minimize, window menu, `use_csd`,
+decoration surfaces).
 `src/window.rs`, `src/seat.rs`, and `src/output.rs` carry explicit no-op arms
 where the generated event enums require them.
 

@@ -34,6 +34,7 @@ impl Session {
             wlr_layer_shell: None,
             indicator: crate::indicator::Indicator::new(),
             wm: WindowManager::new(config::default_config()),
+            workspace_protocol: crate::workspace_protocol::WorkspaceProtocol::default(),
             qh: qh.clone(),
         };
         let mut s = Session { queue, conn, state };
@@ -157,6 +158,13 @@ impl Session {
 
     pub(super) fn manage(&mut self, server: &mut MiniServer) {
         self.send(server, server.wm.clone().unwrap(), EVT_MANAGE_START, vec![]);
+    }
+
+    /// Bind the optional workspace global if the server advertises it, then
+    /// pump so the registry event is processed.
+    pub(super) fn add_workspace_manager(&mut self, server: &mut MiniServer) {
+        server.add_workspace_manager_global();
+        self.pump(server);
     }
 
     pub(super) fn add_seat(&mut self, server: &mut MiniServer) -> ObjectId {

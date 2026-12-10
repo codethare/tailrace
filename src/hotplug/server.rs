@@ -19,7 +19,13 @@ fn fmt_args<F>(args: &[Argument<ObjectId, F>]) -> String {
             Argument::Str(None) => "s(null)".into(),
             Argument::Object(o) => format!("o{o:?}"),
             Argument::NewId(o) => format!("n{o:?}"),
-            Argument::Array(_) => "a[]".into(),
+            Argument::Array(a) => format!(
+                "a[{}]",
+                a.iter()
+                    .map(|byte| byte.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
             Argument::Fd(_) => "fd".into(),
         })
         .collect::<Vec<_>>()
@@ -243,6 +249,23 @@ impl MiniServer {
         assert!(
             self.wm.is_some() && self.xkb.is_some() && self.layershell.is_some(),
             "river globals not all bound: {binds:?}"
+        );
+    }
+
+    /// Advertise the optional workspace global after startup: exercises the
+    /// late-arrival backfill path. Existing tests never call it, so they run
+    /// exactly as before without the global.
+    pub(super) fn add_workspace_manager_global(&mut self) {
+        self.next_global += 1;
+        self.backend.handle().create_global(
+            &RIVER_WORKSPACE_MANAGER_V1_INTERFACE,
+            RIVER_WORKSPACE_MANAGER_V1_INTERFACE.version,
+            GenericGlobal::labeled(
+                self.bind_log.clone(),
+                "workspace",
+                self.children.clone(),
+                self.request_log.clone(),
+            ),
         );
     }
 
