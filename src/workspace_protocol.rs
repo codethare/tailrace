@@ -226,9 +226,9 @@ pub(crate) fn apply_intents(wm: &mut WindowManager, protocol: &mut WorkspaceProt
             .is_some()
         {
             // An assigned workspace is not focused; the target keeps its own
-            // focused workspace. The move's source and target tails settle
-            // here so the projection sees the final lists.
-            wm.settle_workspaces();
+            // focused workspace. Do not prune here: a later activation in the
+            // same batch must still be able to focus the moved workspace. The
+            // layout pass settles the lists after all intents have run.
             changed = true;
         }
     }
