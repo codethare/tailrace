@@ -6,6 +6,28 @@
 
 use super::*;
 
+/// Declare named workspaces and run the pass that creates them, so a hotplug
+/// test can leave an output on a stable, non-tail workspace.
+fn declare_workspaces(s: &mut Session, sv: &mut MiniServer, names: &[&str]) {
+    s.config_mut().workspace = names
+        .iter()
+        .map(|name| crate::types::WorkspaceName {
+            name: (*name).into(),
+            output: None,
+        })
+        .collect();
+    crate::layout::update(&mut s.state.wm);
+    s.manage(sv);
+}
+
+fn focus_workspace(s: &mut Session, sv: &mut MiniServer, name: &str) {
+    crate::keybinding::dispatch_action(
+        &mut s.state,
+        &crate::actions::KeybindingAction::FocusWorkspaceName(name.into()),
+    );
+    s.manage(sv);
+}
+
 /// eDP-1 and HDMI both active; HDMI is unplugged. Focus is on HDMI.
 #[test]
 fn unplug_hdmi_while_edp_present() {
@@ -119,12 +141,21 @@ fn detach_restore_keeps_the_focused_workspace_identity() {
 
     s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
     s.manage(&mut sv);
+    s.config_mut().workspace = ["one", "two", "three", "four"]
+        .iter()
+        .map(|name| crate::types::WorkspaceName {
+            name: (*name).into(),
+            output: None,
+        })
+        .collect();
+    s.manage(&mut sv);
     crate::keybinding::dispatch_action(
         &mut s.state,
-        &crate::actions::KeybindingAction::FocusWorkspaceNumber(3),
+        &crate::actions::KeybindingAction::FocusWorkspaceName("three".into()),
     );
     s.manage(&mut sv);
-    let target = s.state.wm.outputs[0].workspace_list[2].id;
+    let (_, target_idx) = s.state.wm.workspace_named("three").unwrap();
+    let target = s.state.wm.outputs[0].workspace_list[target_idx].id;
 
     let edp = sv.output_id("eDP-1");
     s.send(&mut sv, edp, EVT_OUT_REMOVED, vec![]);
@@ -135,7 +166,7 @@ fn detach_restore_keeps_the_focused_workspace_identity() {
 
     // A reorder while detached must not retarget the saved focus.
     for detached in s.state.wm.detached_outputs.values_mut() {
-        detached.workspace_list.rotate_left(2);
+        detached.workspace_list.rotate_left(target_idx);
     }
 
     s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
@@ -385,14 +416,12 @@ fn panel_off_then_suspend_returns_windows_to_the_focused_workspace() {
     s.manage(&mut sv);
     s.manage(&mut sv);
 
-    // The panel, left on workspace 3 before the external screen was plugged.
+    // The panel, left on a named workspace before the external screen was
+    // plugged.
     s.add_output(&mut sv, "eDP-1", (0, 0), (1360, 768));
     s.manage(&mut sv);
-    crate::keybinding::dispatch_action(
-        &mut s.state,
-        &crate::actions::KeybindingAction::FocusWorkspaceNumber(3),
-    );
-    s.manage(&mut sv);
+    declare_workspaces(&mut s, &mut sv, &["one", "two", "three"]);
+    focus_workspace(&mut s, &mut sv, "three");
     assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 2);
 
     // External screen: the panel is off but still exposed, so HDMI takes focus
@@ -487,14 +516,11 @@ fn unplug_hdmi_pulls_the_survivors_view_to_the_migrated_windows() {
     s.manage(&mut sv);
     s.manage(&mut sv);
 
-    // The panel is left on workspace 3 while an external screen is used.
+    // The panel is left on a named workspace while an external screen is used.
     s.add_output(&mut sv, "eDP-1", (0, 0), (1920, 1080));
     s.manage(&mut sv);
-    crate::keybinding::dispatch_action(
-        &mut s.state,
-        &crate::actions::KeybindingAction::FocusWorkspaceNumber(3),
-    );
-    s.manage(&mut sv);
+    declare_workspaces(&mut s, &mut sv, &["one", "two", "three"]);
+    focus_workspace(&mut s, &mut sv, "three");
 
     let hdmi = s.add_output(&mut sv, "HDMI-A-1", (1920, 0), (1920, 1080));
     s.manage(&mut sv);
@@ -527,14 +553,11 @@ fn resume_shows_the_window_that_was_focused() {
     s.manage(&mut sv);
     s.manage(&mut sv);
 
-    // The panel, left on workspace 3 with a window of its own.
+    // The panel, left on a named workspace with a window of its own.
     s.add_output(&mut sv, "eDP-1", (0, 0), (1360, 768));
     s.manage(&mut sv);
-    crate::keybinding::dispatch_action(
-        &mut s.state,
-        &crate::actions::KeybindingAction::FocusWorkspaceNumber(3),
-    );
-    s.manage(&mut sv);
+    declare_workspaces(&mut s, &mut sv, &["one", "two", "three"]);
+    focus_workspace(&mut s, &mut sv, "three");
     s.add_window(&mut sv);
     s.manage(&mut sv);
     assert_eq!(s.state.wm.outputs[0].focused_workspace_idx(), 2);
@@ -662,7 +685,7 @@ fn workspace_identities_are_unique_across_outputs() {
         .flat_map(|output| output.workspace_list.iter().map(|workspace| workspace.id))
         .collect();
     let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
-    assert_eq!(ids.len(), 20, "both outputs expose their fixed slots");
+    assert_eq!(ids.len(), 2, "each output exposes exactly its tail");
     assert_eq!(
         unique.len(),
         ids.len(),

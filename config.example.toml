@@ -21,11 +21,13 @@ center_focused_window = "never"
 # preset_column_widths = [{ proportion = 0.33333 }, { fixed = 1280 }]
 
 # Names for workspaces, so bindings and rules can refer to them by name instead
-# of a number. `output` is optional; the name resolves on the focused output
-# when it is omitted.
+# of a number. A name is a globally unique label bound to one workspace; it is
+# created eagerly and survives being empty. `output` is the preferred output:
+# when it is not attached the workspace lives on the primary output and moves
+# home when that output returns. Omit it to let the name live on the primary
+# output. There is no `slot`: numbers address the live workspace list.
 # [[workspace]]
 # name = "chat"
-# slot = 3
 # output = "DP-2"
 
 # Focus the window under the mouse pointer (sloppy focus)
@@ -55,10 +57,11 @@ unfocused_color = { r = 160, g = 160, b = 160, a = 1.0 }
 
 # Rules matching windows by exact app_id and/or glob title (`*`, `?`).
 # All set fields must match. Matched windows can be floated, opened on a given
-# workspace (a number 1-10 or a [[workspace]] name) or output name, opened at a
-# given width, and given minimum/maximum content widths in pixels (which
-# override the size hint the client itself sends). For each of those the first
-# matching rule that sets it wins. Evaluated when a window is first mapped:
+# workspace (a 1-based position in the live list, or a [[workspace]] name) or
+# output name, opened at a given width, and given minimum/maximum content
+# widths in pixels (which override the size hint the client itself sends). A
+# position past the end uses the trailing empty workspace. For each of those the
+# first matching rule that sets it wins. Evaluated when a window is first mapped:
 # reloading the config does not re-evaluate rules for windows that are already
 # open. `scratchpad = true` stashes the window instead of opening it in a strip;
 # its open_on_workspace/open_on_output fields are then ignored.

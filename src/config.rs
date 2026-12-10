@@ -60,15 +60,15 @@ fn parse(content: &str) -> Result<Config, toml::de::Error> {
             ColumnWidth::Fixed(_) => {}
         }
     }
-    // Workspace numbers are 1-10 everywhere in the config
-    // (`focus_workspace_number`), so a rule outside that range is a typo, not a
-    // request to fall back to the focused workspace.
+    // Workspace numbers are 1-based positions in the live list. There is no
+    // upper bound (a number past the end clamps to the trailing workspace in
+    // the action/rule layer), but zero is not a workspace.
     for (idx, rule) in config.window_rules.iter().enumerate() {
         if let Some(WorkspaceTarget::Number(number)) = rule.open_on_workspace
-            && !(1..=10).contains(&number)
+            && number == 0
         {
             return Err(toml::de::Error::custom(format!(
-                "window_rules[{idx}].open_on_workspace = {number} is out of range (1-10)"
+                "window_rules[{idx}].open_on_workspace = 0 is not a workspace (positions are 1-based)"
             )));
         }
         if let Some(width) = rule.default_window_width {
@@ -104,10 +104,9 @@ fn parse(content: &str) -> Result<Config, toml::de::Error> {
     // a name that nothing defines (a typo, or a renamed workspace) is an error
     // in a rule or a binding rather than a silent no-op.
     for (idx, workspace) in config.workspace.iter().enumerate() {
-        if !(1..=10).contains(&workspace.slot) {
+        if workspace.name.is_empty() {
             return Err(toml::de::Error::custom(format!(
-                "workspace[{idx}].slot = {} is out of range (1-10)",
-                workspace.slot
+                "workspace[{idx}].name must not be empty"
             )));
         }
         if config.workspace[..idx]
@@ -267,14 +266,18 @@ mod tests {
     }
 
     #[test]
-    fn out_of_range_open_on_workspace_is_rejected() {
+    fn workspace_numbers_are_one_based_with_no_upper_bound() {
         let rule = |number: i32| {
             format!("[[window_rules]]\napp_id = \"x\"\nopen_on_workspace = {number}\n")
         };
         assert!(parse(&rule(0)).is_err(), "workspace numbers are 1-based");
-        assert!(parse(&rule(11)).is_err());
         assert!(parse(&rule(1)).is_ok());
         assert!(parse(&rule(10)).is_ok());
+        assert!(
+            parse(&rule(11)).is_ok(),
+            "dynamic positions have no ten-workspace cap"
+        );
+        assert!(parse(&rule(999)).is_ok());
     }
 
     /// Workspace names are declared by `[[workspace]]`; a binding or a rule
@@ -282,12 +285,16 @@ mod tests {
     /// be loud rather than a silent no-op.
     #[test]
     fn workspaces_are_validated() {
-        let declare = "[[workspace]]\nname = \"chat\"\nslot = 3\n";
-        assert!(parse(declare).is_ok());
-        assert!(parse("[[workspace]]\nname = \"chat\"\nslot = 11\n").is_err());
+        let declare = "[[workspace]]\nname = \"chat\"\n";
+        assert!(parse(declare).is_ok(), "output is optional");
+        assert!(parse("[[workspace]]\nname = \"chat\"\noutput = \"DP-2\"\n").is_ok());
         assert!(
-            parse("[[workspace]]\nname = \"chat\"\n").is_err(),
-            "slot is required"
+            parse("[[workspace]]\nname = \"chat\"\nslot = 3\n").is_err(),
+            "slot is gone: names are labels, not fixed-slot selectors"
+        );
+        assert!(
+            parse("[[workspace]]\nname = \"\"\n").is_err(),
+            "a name must not be empty"
         );
         assert!(
             parse(&format!("{declare}{declare}")).is_err(),
@@ -314,7 +321,7 @@ mod tests {
             ))
             .is_ok()
         );
-        // A number still means a slot number.
+        // A number still means a positional workspace.
         assert!(parse("[[window_rules]]\napp_id = \"x\"\nopen_on_workspace = 3\n").is_ok());
     }
 

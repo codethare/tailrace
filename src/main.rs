@@ -22,6 +22,7 @@ mod spawn;
 mod types;
 mod window;
 mod wm;
+mod workspaces;
 
 #[cfg(test)]
 mod hotplug;

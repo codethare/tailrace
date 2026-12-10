@@ -11,9 +11,10 @@ use std::collections::HashMap;
 
 use crate::river::river_window_v1::RiverWindowV1;
 use crate::types::{
-    Config, DetachedOutput, Output, OverviewState, PendingWindow, Status, WORKSPACE_COUNT, Window,
-    Workspace, WorkspaceId,
+    Config, DetachedOutput, Output, OverviewState, PendingWindow, Status, Window, Workspace,
+    WorkspaceId, WorkspaceTarget,
 };
+use crate::workspaces;
 
 /// How many windows the MRU list remembers. A window closes rarely enough that
 /// the list never grows past the number of open windows, but a cap keeps a
@@ -77,6 +78,10 @@ pub struct WindowManager {
     pub mru: Vec<String>,
     /// Set while `cycle_focus_next`/`_prev` walks the list.
     pub mru_cycle: Option<MruCycle>,
+    /// Workspaces declared by `[[workspace]]` that have no output to live on
+    /// yet (startup or an all-outputs-gone state). Names are created here so a
+    /// binding or rule can refer to one before an output appears.
+    pub workspace_pool: Vec<Workspace>,
     /// Source of `WorkspaceId`s. Only ever grows, so an identity is never
     /// handed to a second workspace even after its owner is dropped.
     next_workspace_id: u64,
@@ -84,7 +89,7 @@ pub struct WindowManager {
 
 impl WindowManager {
     pub fn new(config: Config) -> WindowManager {
-        WindowManager {
+        let mut wm = WindowManager {
             config: std::rc::Rc::new(config),
             outputs: Vec::new(),
             focused_output_idx: None,
@@ -104,8 +109,11 @@ impl WindowManager {
             needs_pointer_warp: false,
             mru: Vec::new(),
             mru_cycle: None,
+            workspace_pool: Vec::new(),
             next_workspace_id: 0,
-        }
+        };
+        wm.reconcile_workspace_declarations();
+        wm
     }
 
     /// Create one workspace with a fresh, never-reused identity.
@@ -115,13 +123,219 @@ impl WindowManager {
         Workspace::new(id)
     }
 
-    /// The fixed slots a new output starts with.
-    pub fn new_workspaces(&mut self) -> Vec<Workspace> {
-        let mut workspaces = Vec::with_capacity(WORKSPACE_COUNT);
-        for _ in 0..WORKSPACE_COUNT {
-            workspaces.push(self.new_workspace());
+    /// The workspaces a new output starts with: exactly one trailing empty
+    /// workspace, where the first window lands.
+    pub fn new_output_workspaces(&mut self) -> Vec<Workspace> {
+        vec![self.new_workspace()]
+    }
+
+    /// First output in list order; output removal merges into it.
+    fn primary_output_idx(&self) -> Option<usize> {
+        self.outputs.iter().position(|output| !output.is_removed)
+    }
+
+    /// Whether any live, pooled or detached workspace carries `name`.
+    pub fn workspace_name_exists(&self, name: &str) -> bool {
+        self.outputs
+            .iter()
+            .flat_map(|output| &output.workspace_list)
+            .chain(self.workspace_pool.iter())
+            .chain(
+                self.detached_outputs
+                    .values()
+                    .flat_map(|output| &output.workspace_list),
+            )
+            .any(|workspace| workspace.name.as_deref() == Some(name))
+    }
+
+    /// Locate a named workspace in a live output list.
+    pub fn workspace_named(&self, name: &str) -> Option<(usize, usize)> {
+        self.outputs
+            .iter()
+            .enumerate()
+            .find_map(|(output_idx, output)| {
+                output
+                    .workspace_list
+                    .iter()
+                    .position(|workspace| workspace.name.as_deref() == Some(name))
+                    .map(|workspace_idx| (output_idx, workspace_idx))
+            })
+    }
+
+    /// Resolve a window-rule home against the live workspace list. A numeric
+    /// target clamps to the tail; a named target is found by identity wherever
+    /// it lives.
+    pub fn resolve_workspace_target(
+        &self,
+        output_idx: usize,
+        target: Option<&WorkspaceTarget>,
+    ) -> Option<(usize, usize)> {
+        let output = self.outputs.get(output_idx)?;
+        let focused = output.focused_workspace_idx();
+        match target {
+            None => Some((output_idx, focused)),
+            Some(WorkspaceTarget::Number(number)) => Some((
+                output_idx,
+                workspaces::number_index(*number, output.workspace_list.len()).unwrap_or(focused),
+            )),
+            Some(WorkspaceTarget::Name(name)) => {
+                Some(self.workspace_named(name).unwrap_or((output_idx, focused)))
+            }
         }
-        workspaces
+    }
+
+    /// Insert a workspace just before the output's tail. The caller is
+    /// responsible for the surrounding manage-pass settle.
+    fn insert_before_tail(&mut self, output_idx: usize, workspace: Workspace) {
+        let workspaces = &mut self.outputs[output_idx].workspace_list;
+        let idx = match workspaces.last() {
+            Some(last) if workspaces::is_tail(last) => workspaces.len() - 1,
+            _ => workspaces.len(),
+        };
+        workspaces.insert(idx, workspace);
+    }
+
+    /// Append a tail when the output's list does not end with one.
+    pub fn ensure_tail(&mut self, output_idx: usize) {
+        if self
+            .outputs
+            .get(output_idx)
+            .is_none_or(|output| workspaces::tail_index(&output.workspace_list).is_some())
+        {
+            return;
+        }
+        let home = self.outputs[output_idx].name.clone();
+        let mut workspace = self.new_workspace();
+        workspace.home_output = home;
+        self.outputs[output_idx].workspace_list.push(workspace);
+    }
+
+    /// Apply the current `[[workspace]]` declarations to the live state.
+    ///
+    /// Removed declarations unname their workspace (which pruning may then
+    /// drop if empty and unfocused); new declarations create a new workspace.
+    /// Existing names, identities, positions and homes are left alone: this is
+    /// what makes a reload not rearrange the desktop.
+    pub fn reconcile_workspace_declarations(&mut self) {
+        let config = self.config.clone();
+        let declared: std::collections::HashSet<&str> = config
+            .workspace
+            .iter()
+            .map(|workspace| workspace.name.as_str())
+            .collect();
+
+        let unname = |workspaces: &mut [Workspace]| {
+            for workspace in workspaces {
+                if let Some(name) = &workspace.name
+                    && !declared.contains(name.as_str())
+                {
+                    workspace.name = None;
+                }
+            }
+        };
+        for output in &mut self.outputs {
+            unname(&mut output.workspace_list);
+        }
+        unname(&mut self.workspace_pool);
+        for detached in self.detached_outputs.values_mut() {
+            unname(&mut detached.workspace_list);
+        }
+
+        for declaration in &config.workspace {
+            if self.workspace_name_exists(&declaration.name) {
+                continue;
+            }
+            let preferred = declaration.output.clone();
+            if self.outputs.is_empty() {
+                let mut workspace = self.new_workspace();
+                workspace.name = Some(declaration.name.clone());
+                workspace.home_output = preferred;
+                self.workspace_pool.push(workspace);
+                continue;
+            }
+            let attached = preferred.as_deref().and_then(|name| {
+                self.outputs
+                    .iter()
+                    .position(|output| !output.is_removed && output.name.as_deref() == Some(name))
+            });
+            let output_idx = attached.or_else(|| self.primary_output_idx()).unwrap_or(0);
+            let home = preferred.or_else(|| self.outputs[output_idx].name.clone());
+            let mut workspace = self.new_workspace();
+            workspace.name = Some(declaration.name.clone());
+            workspace.home_output = home;
+            self.insert_before_tail(output_idx, workspace);
+            self.ensure_tail(output_idx);
+        }
+
+        self.place_pooled_workspaces();
+    }
+
+    /// Put pooled (no-output) declared workspaces on an output now that one
+    /// exists: preferred output when attached, otherwise the primary output.
+    fn place_pooled_workspaces(&mut self) {
+        if self.outputs.is_empty() {
+            return;
+        }
+        let pool = std::mem::take(&mut self.workspace_pool);
+        for mut workspace in pool {
+            let preferred_idx = workspace.home_output.as_deref().and_then(|name| {
+                self.outputs
+                    .iter()
+                    .position(|output| !output.is_removed && output.name.as_deref() == Some(name))
+            });
+            let output_idx = match preferred_idx {
+                Some(idx) => idx,
+                None => {
+                    let primary = self.primary_output_idx().unwrap_or(0);
+                    if workspace.home_output.is_none() {
+                        workspace.home_output = self.outputs[primary].name.clone();
+                    }
+                    primary
+                }
+            };
+            self.insert_before_tail(output_idx, workspace);
+            self.ensure_tail(output_idx);
+        }
+    }
+
+    /// Enforce the dynamic workspace invariants after a state change: prune
+    /// empty unfocused unnamed workspaces and keep exactly one tail.
+    pub fn settle_workspaces(&mut self) {
+        for output_idx in 0..self.outputs.len() {
+            if self.outputs[output_idx].is_removed {
+                continue;
+            }
+            let focused = self.outputs[output_idx].focused_workspace;
+            let home = self.outputs[output_idx].name.clone();
+            let mut list = std::mem::take(&mut self.outputs[output_idx].workspace_list);
+            let mut allocated = false;
+            let id = WorkspaceId::new(self.next_workspace_id);
+            workspaces::prune(&mut list, focused, || {
+                allocated = true;
+                let mut workspace = Workspace::new(id);
+                workspace.home_output = home.clone();
+                workspace
+            });
+            if allocated {
+                self.next_workspace_id += 1;
+            }
+            let focused_present = list.iter().any(|workspace| workspace.id == focused);
+            self.outputs[output_idx].workspace_list = list;
+            if !focused_present && let Some(last) = self.outputs[output_idx].workspace_list.last() {
+                self.outputs[output_idx].focused_workspace = last.id;
+            }
+        }
+
+        if let Some(previous) = self.previous_workspace
+            && self.locate_workspace(previous).is_none()
+            && self.workspace_pool.iter().all(|ws| ws.id != previous)
+            && self
+                .detached_outputs
+                .values()
+                .all(|output| output.workspace_list.iter().all(|ws| ws.id != previous))
+        {
+            self.previous_workspace = None;
+        }
     }
 
     pub fn focused_output(&self) -> Option<&Output> {
@@ -213,6 +427,11 @@ impl WindowManager {
         if source == target {
             return;
         }
+        let target_was_tail = self
+            .outputs
+            .get(target.0)
+            .and_then(|output| output.workspace_list.get(target.1))
+            .is_some_and(workspaces::is_tail);
         // mem::take dance: two &mut Workspace from the same workspace list
         // cannot coexist, so the source list is taken out first.
         let (mut source_list, mut source_focus) = {
@@ -242,6 +461,18 @@ impl WindowManager {
         let ws = self.workspace_mut(source.0, source.1).unwrap();
         ws.window_list = source_list;
         ws.focused_window_idx = source_focus;
+
+        if target_was_tail {
+            // The tail became an ordinary workspace when the window landed on
+            // it; a new one keeps the output ready for the next window.
+            let home = self.outputs[target.0].name.clone();
+            if let Some(target_ws) = self.outputs[target.0].workspace_list.get_mut(target.1)
+                && target_ws.name.is_none()
+            {
+                target_ws.home_output = home;
+            }
+            self.ensure_tail(target.0);
+        }
     }
 
     /// Locate a window by river's stable identifier.

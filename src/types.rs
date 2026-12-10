@@ -197,6 +197,14 @@ pub struct Workspace {
     /// overview home, detached-output focus and the workspace protocol key off
     /// it, so a list reorder cannot retarget them.
     pub id: WorkspaceId,
+    /// Optional, globally unique label from `[[workspace]]`. A name is bound
+    /// to this workspace identity: it moves with the workspace and is only
+    /// removed by config reload, never by a runtime action.
+    pub name: Option<String>,
+    /// Output name this workspace calls home. Set at creation from the
+    /// declaration's preferred output or the output it was created on, and
+    /// changed only by an explicit move (a later ticket).
+    pub home_output: Option<String>,
     pub window_list: Vec<Window>,
     pub focused_window_idx: Option<usize>,
     /// Focus as of the previous layout pass. `center_focused_window =
@@ -224,6 +232,8 @@ impl Workspace {
     pub fn new(id: WorkspaceId) -> Workspace {
         Workspace {
             id,
+            name: None,
+            home_output: None,
             window_list: Vec::new(),
             focused_window_idx: None,
             previous_focused_window_idx: None,
@@ -270,10 +280,9 @@ impl Workspace {
     }
 }
 
-/// Fixed-slot compatibility: each output starts with this many workspaces
-/// until dynamic workspaces and the trailing empty slot land.
-pub const WORKSPACE_COUNT: usize = 10;
-
+/// Every output has exactly one unnamed, empty workspace at the end of its
+/// list: the tail where a new window lands. It is not a fixed slot; landing a
+/// window on it consumes it and appends a new tail.
 pub struct Output {
     pub river_output: RiverOutputV1,
     pub river_layer_shell_output: Option<RiverLayerShellOutputV1>,
@@ -395,8 +404,9 @@ pub struct Cursor {
     pub size: u32,
 }
 
-/// A workspace a rule or action refers to: a number (1-10, as in
-/// `focus_workspace_number`) or a name from `[[workspace]]`.
+/// A workspace a rule or action refers to: a 1-based position in the output's
+/// live workspace list (clamped to the trailing workspace), or a name from
+/// `[[workspace]]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum WorkspaceTarget {
@@ -446,15 +456,15 @@ pub enum ColumnWidth {
     Fixed(i32),
 }
 
-/// A name for one of an output's fixed workspaces (niri's named workspaces,
-/// without dynamic ones: the slot is what the workspace actually is).
+/// A workspace name declared in `[[workspace]]`. Names are globally unique
+/// labels; a name is bound to a `WorkspaceId` when the workspace is created
+/// and never reassigned at runtime.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceName {
     pub name: String,
-    /// 1-10, as in `focus_workspace_number`.
-    pub slot: usize,
-    /// Output the name resolves to; the focused output when omitted.
+    /// Preferred output (river output name). When it is not attached the
+    /// workspace lives on the primary output but keeps this as its home.
     pub output: Option<String>,
 }
 
@@ -605,12 +615,11 @@ pub struct Config {
 }
 
 impl Config {
-    /// Resolve a `[[workspace]]` name to its (output name, 0-based slot).
-    pub fn workspace_slot(&self, name: &str) -> Option<(Option<&str>, usize)> {
+    /// The declaration for a `[[workspace]]` name, if any.
+    pub fn declared_workspace(&self, name: &str) -> Option<&WorkspaceName> {
         self.workspace
             .iter()
-            .find(|w| w.name == name)
-            .map(|w| (w.output.as_deref(), w.slot - 1))
+            .find(|workspace| workspace.name == name)
     }
 }
 

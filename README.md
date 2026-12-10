@@ -19,7 +19,7 @@ protocol. A port of [rill-ed](https://github.com/codethare/rill-ed) (Zig) with
 * Windows under screen capture keep their size; the layout still moves them
 * A window scrolled off the output is clipped at the edge with its borders drawn there
 * Clients are told tailrace only supports fullscreen, so no dead maximize/minimize buttons
-* 10 workspaces per output
+* Dynamic workspaces per output, with one trailing empty workspace for new windows
 * Overview mode: grid of all windows across outputs/workspaces, vi-key navigation
 * Most-recently-used window switching (`Alt+Tab`), across outputs and workspaces
 * Global scratchpad: stash a window out of the strip, show one floating on the
@@ -143,20 +143,21 @@ the error is printed.
 | `cursor.theme`, `cursor.size` | | XCursor theme and size (omit for the default cursor) |
 | `spawn_at_startup` | `[]` | Commands spawned detached at startup |
 | `keybindings_layout_override` | | Zero-based XKB layout index pinned for every binding that inherits it; per-binding `layout_override` can disable or replace it |
-| `[[workspace]]` | `[]` | Names for workspaces, so bindings and rules can refer to them: `name`, `slot` (1-10), optional `output` |
+| `[[workspace]]` | `[]` | Names for workspaces, so bindings and rules can refer to them: `name` and optional preferred `output`. Names are unique labels created eagerly and survive emptiness |
 | `window_rules` | `[]` | Match by `app_id` and/or glob `title`; matched windows float, open fullscreen or maximized, open on a workspace or output, open at a width, or stash in the scratchpad |
 
 Rule fields: `floating`, `scratchpad`, `open_fullscreen`, `open_maximized`,
-`open_on_workspace` (1-10 as in `focus_workspace_number`, or a `[[workspace]]`
-name), `open_on_output` (a river output name such as `HDMI-A-1`; one that is
+`open_on_workspace` (a 1-based position in the live workspace list, as in
+`focus_workspace_number`, or a `[[workspace]]` name), `open_on_output` (a river output name such as `HDMI-A-1`; one that is
 not attached falls back to the focused output), `default_window_width` (a
 proportion of the output in `(0, 1]`, as at the top level) and `min_width` /
 `max_width` (content pixels, overriding the client's own size hint; zero means
 no bound). For each field the first matching rule that sets it wins;
 `floating`, `scratchpad`, `open_fullscreen` and `open_maximized` are any-match.
-A value outside 1-10 for a number `open_on_workspace`, a workspace name nothing
-declares, a negative `min_width` / `max_width`, or a `min_width` greater than
-the `max_width` beside it is a parse error.
+Zero for a number `open_on_workspace`, a workspace name nothing declares, a
+negative `min_width` / `max_width`, or a `min_width` greater than the
+`max_width` beside it is a parse error. A position past the end of the list is
+valid and uses the trailing empty workspace.
 
 `open_fullscreen` starts the window fullscreen. A window opened on a
 background workspace or output reports fullscreen immediately but is only
@@ -194,9 +195,9 @@ floated by hand stays floated.
 | `Super` `s` | Toggle sticky window |
 | `Super` `Up` / `Down` | Focus workspace above / below |
 | `Super` `` ` `` | Previous workspace |
-| `Super` `1`–`0` | Focus workspace 1–10 |
+| `Super` `1`–`0` | Focus workspace 1–10 by position (past the end uses the tail) |
 | `Super` `Shift` `Up` / `Down` | Move window to workspace above / below |
-| `Super` `Shift` `1`–`0` | Move window to workspace 1–10 |
+| `Super` `Shift` `1`–`0` | Move window to workspace 1–10 by position (past the end uses the tail) |
 | `Super` `h`/`j`/`k`/`l` | Focus output left/below/above/right |
 | `Super` `comma` / `period` | Focus previous / next output |
 | `Super` `Tab` | Focus the previously focused window |

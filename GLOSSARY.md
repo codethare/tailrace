@@ -74,6 +74,24 @@ _Avoid_: Restore, unhide
 Hiding the shown **Scratchpad window** back into the **Scratchpad** and restoring the previous focus.
 _Avoid_: Hide, minimize
 
+## Workspaces
+
+**Workspace**:
+A dynamically created collection of windows with a layout and an optional name, identified by a session-stable `WorkspaceId`. Positions in an output's list are not identities.
+_Avoid_: Slot, desktop
+
+**Workspace name**:
+A globally unique optional label from `[[workspace]]`, bound to one **Workspace** for its lifetime. It survives emptiness and is only removed by config reload.
+_Avoid_: Alias, slot name
+
+**Tail**:
+The single unnamed, empty **Workspace** at the end of an output's list. A window placed on it consumes it as an ordinary workspace and appends a new tail.
+_Avoid_: Empty slot, spare workspace
+
+**Home output**:
+The output a **Workspace** calls home, set at creation from its preferred output or the output it was created on.
+_Avoid_: Preferred output
+
 ## Configuration
 
 **Window rule**:

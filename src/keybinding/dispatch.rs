@@ -123,6 +123,10 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
         | A::MoveWindowToOutputBelow => {}
     }
 
+    // Declared names exist eagerly. Reconcile before caching any workspace
+    // index: inserting a new named workspace moves positions (and the tail's
+    // focus index), so an index read before this would be stale.
+    state.wm.reconcile_workspace_declarations();
     let Some((output_idx, workspace_idx)) = state.wm.current_ws_idx() else {
         return;
     };
@@ -459,28 +463,14 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             }
         }
         A::FocusWorkspaceAbove | A::FocusWorkspaceBelow | A::FocusWorkspaceNumber(_) => {
+            let ws_count = state.wm.outputs[output_idx].workspace_list.len();
             let target: Option<usize> = match action {
-                A::FocusWorkspaceAbove => {
-                    if workspace_idx == 0 {
-                        None
-                    } else {
-                        Some(workspace_idx - 1)
-                    }
-                }
+                A::FocusWorkspaceAbove => workspace_idx.checked_sub(1),
                 A::FocusWorkspaceBelow => {
-                    if workspace_idx == 9 {
-                        None
-                    } else {
-                        Some(workspace_idx + 1)
-                    }
+                    (workspace_idx + 1 < ws_count).then_some(workspace_idx + 1)
                 }
-                A::FocusWorkspaceNumber(n) => {
-                    if *n == 0 || *n > 10 || n - 1 == workspace_idx {
-                        None
-                    } else {
-                        Some(n - 1)
-                    }
-                }
+                A::FocusWorkspaceNumber(n) => crate::workspaces::number_index(*n, ws_count)
+                    .filter(|idx| *idx != workspace_idx),
                 _ => unreachable!(),
             };
             let Some(target) = target else { return };
@@ -488,10 +478,11 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             state.wm.previous_workspace = Some(current_workspace);
         }
         A::FocusWorkspaceOrOutputAbove | A::FocusWorkspaceOrOutputBelow => {
+            let ws_count = state.wm.outputs[output_idx].workspace_list.len();
             let at_edge = if *action == A::FocusWorkspaceOrOutputAbove {
                 workspace_idx == 0
             } else {
-                workspace_idx == 9
+                workspace_idx + 1 >= ws_count
             };
             let redirect = if *action == A::FocusWorkspaceOrOutputAbove {
                 KeybindingAction::FocusOutputAbove
@@ -528,28 +519,14 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
         A::MoveWindowToWorkspaceAbove
         | A::MoveWindowToWorkspaceBelow
         | A::MoveWindowToWorkspaceNumber(_) => {
+            let ws_count = state.wm.outputs[output_idx].workspace_list.len();
             let target: Option<usize> = match action {
-                A::MoveWindowToWorkspaceAbove => {
-                    if workspace_idx == 0 {
-                        None
-                    } else {
-                        Some(workspace_idx - 1)
-                    }
-                }
+                A::MoveWindowToWorkspaceAbove => workspace_idx.checked_sub(1),
                 A::MoveWindowToWorkspaceBelow => {
-                    if workspace_idx == 9 {
-                        None
-                    } else {
-                        Some(workspace_idx + 1)
-                    }
+                    (workspace_idx + 1 < ws_count).then_some(workspace_idx + 1)
                 }
-                A::MoveWindowToWorkspaceNumber(n) => {
-                    if *n == 0 || *n > 10 || n - 1 == workspace_idx {
-                        None
-                    } else {
-                        Some(n - 1)
-                    }
-                }
+                A::MoveWindowToWorkspaceNumber(n) => crate::workspaces::number_index(*n, ws_count)
+                    .filter(|idx| *idx != workspace_idx),
                 _ => unreachable!(),
             };
             let Some(target_ws_idx) = target else { return };
@@ -577,19 +554,13 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             state.wm.previous_workspace = Some(current_workspace);
         }
         A::FocusWorkspaceName(name) | A::MoveWindowToWorkspaceName(name) => {
-            let Some((output_name, slot)) = config.workspace_slot(name) else {
+            let Some((target_output, target_ws_idx)) = state.wm.workspace_named(name) else {
                 return;
             };
-            let target_output = output_name
-                .and_then(|name| {
-                    state
-                        .wm
-                        .outputs
-                        .iter()
-                        .position(|o| o.name.as_deref() == Some(name))
-                })
-                .unwrap_or(output_idx);
             if matches!(action, A::MoveWindowToWorkspaceName(_)) {
+                if (output_idx, workspace_idx) == (target_output, target_ws_idx) {
+                    return;
+                }
                 let Some(window_idx) = state
                     .wm
                     .workspace(output_idx, workspace_idx)
@@ -599,14 +570,14 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
                 };
                 state.wm.move_window_to_workspace(
                     (output_idx, workspace_idx),
-                    (target_output, slot),
+                    (target_output, target_ws_idx),
                     window_idx,
                 );
-            } else if target_output == output_idx && slot == workspace_idx {
+            } else if target_output == output_idx && target_ws_idx == workspace_idx {
                 return;
             }
             state.wm.focused_output_idx = Some(target_output);
-            state.wm.outputs[target_output].set_focused_workspace_idx(slot);
+            state.wm.outputs[target_output].set_focused_workspace_idx(target_ws_idx);
             state.wm.needs_pointer_warp |= target_output != output_idx;
             state.wm.previous_workspace = Some(current_workspace);
         }
@@ -657,6 +628,7 @@ pub fn dispatch_action(state: &mut crate::app::AppData, action: &KeybindingActio
             // workspace.
             state.wm.outputs[output_idx].set_focused_workspace_idx(workspace_idx);
             state.wm.outputs[target_idx].set_focused_workspace_idx(target_ws);
+            state.wm.settle_workspaces();
             state.wm.focused_output_idx = Some(target_idx);
             state.wm.needs_pointer_warp = true;
             state.wm.previous_workspace = Some(target_workspace);

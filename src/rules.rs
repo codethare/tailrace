@@ -19,17 +19,21 @@ pub struct RuleQuery<'a> {
 
 /// Where a newly placed window lives. A scratchpad window has no workspace
 /// home until it is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// A named or numeric workspace target is kept unresolved here: the caller
+/// resolves it against the live workspace list, so a name follows its
+/// `WorkspaceId` and a number clamps to the trailing workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowHome {
     Scratchpad,
     Workspace {
         output_idx: usize,
-        workspace_idx: usize,
+        target: Option<WorkspaceTarget>,
     },
 }
 
 /// All rule-derived state needed to construct a new window.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WindowPlacement {
     pub home: WindowHome,
     pub is_floating: bool,
@@ -46,7 +50,6 @@ pub fn resolve(
     query: RuleQuery<'_>,
     focused_output_idx: usize,
     output_index: impl Fn(&str) -> Option<usize>,
-    focused_workspace_idx: impl Fn(usize) -> usize,
 ) -> WindowPlacement {
     let mut is_scratchpad = false;
     let mut is_floating = false;
@@ -112,24 +115,24 @@ pub fn resolve(
         configured_proportion
     };
 
-    let (name_output, target_slot) = match open_on_workspace {
-        Some(WorkspaceTarget::Number(number)) => (None, number.checked_sub(1)),
+    // A named workspace carries its preferred output so an absent output can
+    // fall back to the focused one while the name still resolves by identity.
+    // An explicit `open_on_output` does not split a named workspace: the name
+    // is bound to one `WorkspaceId`.
+    let target = open_on_workspace.cloned();
+    let name_output = match &target {
         Some(WorkspaceTarget::Name(name)) => config
-            .workspace_slot(name)
-            .map_or((None, None), |(output, slot)| (output, Some(slot))),
-        None => (None, None),
+            .declared_workspace(name)
+            .and_then(|workspace| workspace.output.as_deref()),
+        _ => None,
     };
-    let output_name = open_on_output.or(name_output);
+    let output_name = name_output.or(open_on_output);
     let output_idx = output_name
         .and_then(output_index)
         .unwrap_or(focused_output_idx);
-    let workspace_idx = target_slot.unwrap_or_else(|| focused_workspace_idx(output_idx));
 
     WindowPlacement {
-        home: WindowHome::Workspace {
-            output_idx,
-            workspace_idx,
-        },
+        home: WindowHome::Workspace { output_idx, target },
         is_floating,
         is_fullscreen,
         proportion,
@@ -150,7 +153,6 @@ mod tests {
         rules: Vec<WindowRule>,
         workspaces: Vec<WorkspaceName>,
         focused_output: usize,
-        focused_workspaces: [usize; 2],
         query: RuleQuery<'static>,
         expected: WindowPlacement,
     }
@@ -162,12 +164,24 @@ mod tests {
         }
     }
 
-    fn workspace(name: &'static str, slot: usize, output: Option<&'static str>) -> WorkspaceName {
+    fn workspace(name: &'static str, output: Option<&'static str>) -> WorkspaceName {
         WorkspaceName {
             name: name.into(),
-            slot,
             output: output.map(Into::into),
         }
+    }
+
+    fn query(app_id: &'static str) -> RuleQuery<'static> {
+        RuleQuery {
+            app_id: Some(app_id),
+            title: None,
+            has_parent: false,
+            client_bounds: ContentBounds::default(),
+        }
+    }
+
+    fn home(output_idx: usize, target: Option<WorkspaceTarget>) -> WindowHome {
+        WindowHome::Workspace { output_idx, target }
     }
 
     #[test]
@@ -230,18 +244,9 @@ mod tests {
                 rules: vec![first, second],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("foot"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("foot"),
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 1,
-                        workspace_idx: 2,
-                    },
+                    home: home(1, None),
                     is_floating: true,
                     is_fullscreen: false,
                     proportion: 0.25,
@@ -253,22 +258,13 @@ mod tests {
                 },
             },
             Case {
-                name: "explicit output overrides named workspace output, slot remains",
+                name: "a name keeps its own output even with an explicit one",
                 rules: vec![named, explicit],
-                workspaces: vec![workspace("chat", 4, Some("B"))],
+                workspaces: vec![workspace("chat", Some("B"))],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("foot"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("foot"),
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 0,
-                        workspace_idx: 3,
-                    },
+                    home: home(1, Some(WorkspaceTarget::Name("chat".into()))),
                     is_floating: false,
                     is_fullscreen: false,
                     proportion: Config::default().default_window_width,
@@ -276,22 +272,13 @@ mod tests {
                 },
             },
             Case {
-                name: "missing output falls back to focused output, named slot remains",
+                name: "a name whose preferred output is absent falls back to the focused one",
                 rules: vec![missing_output],
-                workspaces: vec![workspace("chat", 4, Some("HDMI-A-1"))],
+                workspaces: vec![workspace("chat", Some("HDMI-A-1"))],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("foot"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("foot"),
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 0,
-                        workspace_idx: 3,
-                    },
+                    home: home(0, Some(WorkspaceTarget::Name("chat".into()))),
                     is_floating: false,
                     is_fullscreen: false,
                     proportion: Config::default().default_window_width,
@@ -299,22 +286,13 @@ mod tests {
                 },
             },
             Case {
-                name: "zero workspace number stays total and falls back",
+                name: "zero workspace number stays total and falls back at resolution",
                 rules: vec![zero_workspace],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("foot"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("foot"),
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 0,
-                        workspace_idx: 1,
-                    },
+                    home: home(0, Some(WorkspaceTarget::Number(0))),
                     is_floating: false,
                     is_fullscreen: false,
                     proportion: Config::default().default_window_width,
@@ -326,13 +304,7 @@ mod tests {
                 rules: vec![scratch],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("scratch"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("scratch"),
                 expected: WindowPlacement {
                     home: WindowHome::Scratchpad,
                     is_floating: true,
@@ -350,7 +322,6 @@ mod tests {
                 rules: vec![],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
                 query: RuleQuery {
                     app_id: Some("anything"),
                     title: None,
@@ -358,10 +329,7 @@ mod tests {
                     client_bounds: ContentBounds::default(),
                 },
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 0,
-                        workspace_idx: 1,
-                    },
+                    home: home(0, None),
                     is_floating: true,
                     is_fullscreen: false,
                     proportion: Config::default().default_window_width,
@@ -373,18 +341,9 @@ mod tests {
                 rules: vec![maximized, fullscreen],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("video"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("video"),
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 0,
-                        workspace_idx: 1,
-                    },
+                    home: home(0, None),
                     is_floating: false,
                     is_fullscreen: true,
                     proportion: 1.0,
@@ -396,18 +355,9 @@ mod tests {
                 rules: vec![floating_fullscreen],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("picture"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("picture"),
                 expected: WindowPlacement {
-                    home: WindowHome::Workspace {
-                        output_idx: 0,
-                        workspace_idx: 1,
-                    },
+                    home: home(0, None),
                     is_floating: true,
                     is_fullscreen: true,
                     proportion: 0.25,
@@ -419,13 +369,7 @@ mod tests {
                 rules: vec![scratch_fullscreen],
                 workspaces: vec![],
                 focused_output: 0,
-                focused_workspaces: [1, 2],
-                query: RuleQuery {
-                    app_id: Some("scratch"),
-                    title: None,
-                    has_parent: false,
-                    client_bounds: ContentBounds::default(),
-                },
+                query: query("scratch"),
                 expected: WindowPlacement {
                     home: WindowHome::Scratchpad,
                     is_floating: true,
@@ -442,13 +386,9 @@ mod tests {
                 workspace: case.workspaces,
                 ..Config::default()
             };
-            let actual = resolve(
-                &config,
-                case.query,
-                case.focused_output,
-                |name| OUTPUTS.iter().position(|output| *output == name),
-                |idx| case.focused_workspaces[idx],
-            );
+            let actual = resolve(&config, case.query, case.focused_output, |name| {
+                OUTPUTS.iter().position(|output| *output == name)
+            });
             assert_eq!(actual, case.expected, "{}", case.name);
         }
     }
