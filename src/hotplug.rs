@@ -42,9 +42,14 @@ mod ifaces {
         use super::rwm::*;
         wayland_scanner::generate_interfaces!("./protocol/river-layer-shell-v1.xml");
     }
+    pub mod rws {
+        use super::rwm::*;
+        wayland_scanner::generate_interfaces!("./protocol/river-workspace-v1.xml");
+    }
 }
 use ifaces::rls::*;
 use ifaces::rwm::*;
+use ifaces::rws::RIVER_WORKSPACE_MANAGER_V1_INTERFACE;
 use ifaces::rxkb::*;
 use wayland_protocols::wp::cursor_shape::v1::client::__interfaces::WP_CURSOR_SHAPE_MANAGER_V1_INTERFACE;
 
@@ -154,6 +159,27 @@ const EVT_LSO_NON_EXCLUSIVE_AREA: u16 = 0;
 
 // wl_output events (geometry=0, mode=1, done=2, scale=3)
 const EVT_WL_OUTPUT_NAME: u16 = 4;
+// river_workspace_manager_v1 requests (destroy=0, create_workspace_group=1)
+const REQ_WSM_CREATE_GROUP: u16 = 1;
+// river_workspace_group_v1 requests (destroy=0, set_capabilities=1,
+// output_add=2, output_remove=3, create_workspace=4)
+const REQ_WSG_DESTROY: u16 = 0;
+const REQ_WSG_OUTPUT_ADD: u16 = 2;
+const REQ_WSG_CREATE: u16 = 4;
+// river_workspace_v1 requests (destroy=0, assign=1, set_name=2,
+// set_coordinates=3, set_state=4, set_capabilities=5)
+const REQ_WS_DESTROY: u16 = 0;
+const REQ_WS_ASSIGN: u16 = 1;
+const REQ_WS_SET_NAME: u16 = 2;
+const REQ_WS_SET_COORDINATES: u16 = 3;
+const REQ_WS_SET_STATE: u16 = 4;
+const REQ_WS_SET_CAPABILITIES: u16 = 5;
+// river_workspace_v1 events (activate_requested=0, deactivate_requested=1,
+// assign_requested=2, remove_requested=3)
+const EVT_WS_ACTIVATE: u16 = 0;
+const EVT_WS_DEACTIVATE: u16 = 1;
+const EVT_WS_ASSIGN: u16 = 2;
+const EVT_WS_REMOVE: u16 = 3;
 mod server;
 mod session;
 
@@ -175,4 +201,5 @@ mod rules;
 mod scratchpad;
 mod seats;
 mod windows;
+mod workspace_protocol;
 mod workspaces;

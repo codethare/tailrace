@@ -22,6 +22,7 @@ mod spawn;
 mod types;
 mod window;
 mod wm;
+mod workspace_protocol;
 mod workspaces;
 
 #[cfg(test)]
@@ -214,6 +215,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         wlr_layer_shell: None,
         indicator: crate::indicator::Indicator::new(),
         wm: WindowManager::new(config),
+        workspace_protocol: crate::workspace_protocol::WorkspaceProtocol::default(),
         qh: qh.clone(),
     };
 

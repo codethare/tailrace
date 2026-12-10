@@ -26,7 +26,7 @@ use crate::river::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use crate::river::zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1};
 use crate::river::{
     RIVER_LAYER_SHELL_V1_INTERFACE, RIVER_WINDOW_MANAGER_V1_INTERFACE,
-    RIVER_XKB_BINDINGS_V1_INTERFACE,
+    RIVER_WORKSPACE_MANAGER_V1_INTERFACE, RIVER_XKB_BINDINGS_V1_INTERFACE,
 };
 use crate::types::{PendingWindow, Status};
 use crate::wm::{LayerShellFocus, WindowManager};
@@ -103,6 +103,9 @@ pub struct AppData {
     pub wlr_layer_shell: Option<ZwlrLayerShellV1>,
     pub indicator: crate::indicator::Indicator,
     pub wm: WindowManager,
+    /// Optional river-workspace-v1 projection. When the global is absent this
+    /// stays empty and no workspace requests are sent.
+    pub workspace_protocol: crate::workspace_protocol::WorkspaceProtocol,
     /// Queue handle, kept for creating child proxies (get_node, bindings...).
     pub qh: QueueHandle<AppData>,
 }
@@ -184,6 +187,22 @@ impl Dispatch<WlRegistry, ()> for AppData {
                     std::process::exit(1);
                 }
                 state.river_layer_shell = Some(registry.bind(name, required, qh, ()));
+            }
+            // Optional: exposes dynamic workspaces to ext-workspace-v1 clients.
+            // Unlike the globals above, a missing or older global is not fatal:
+            // tailrace simply stops projecting workspace state. Arriving after
+            // startup, the first manage sequence backfills the current state.
+            "river_workspace_manager_v1" => {
+                let required = RIVER_WORKSPACE_MANAGER_V1_INTERFACE.version;
+                if version < required {
+                    crate::warn!(
+                        "river_workspace_manager_v1 v{version}, need v{required}; workspace exposure disabled"
+                    );
+                } else {
+                    state.workspace_protocol.manager = Some(registry.bind(name, required, qh, ()));
+                    state.wm.status = Status::Layout;
+                    state.manage_dirty();
+                }
             }
             // Optional: only used for cursor feedback during pointer ops.
             "wl_seat" => state.wl_seat_version = version,
@@ -396,9 +415,21 @@ pub fn manage(state: &mut AppData) {
         state.wm.needs_setup_bindings = false;
     }
 
+    // Workspace-protocol requests are intents queued by the event handlers.
+    // Apply them at the start of the sequence; a batch moves workspaces before
+    // activating one, so move-then-activate has a defined result.
+    let applied_intents =
+        crate::workspace_protocol::apply_intents(&mut state.wm, &mut state.workspace_protocol);
+    if applied_intents && matches!(state.wm.status, Status::Layout | Status::None) {
+        state.wm.status = Status::Layout;
+    }
+
     match state.wm.status.clone() {
         Status::Layout => {
             crate::layout::apply(&mut state.wm, &mut state.seats);
+            // Publish the settled workspace state inside the same manage
+            // sequence; all protocol creation/updates/destruction happen here.
+            crate::workspace_protocol::sync(&state.wm, &mut state.workspace_protocol, &state.qh);
             if state.wm.needs_refocus {
                 // focus_window may have been ignored during exclusive focus;
                 // stay in Layout so the next manage sequence retries focus.
