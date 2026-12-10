@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use crate::river::river_window_v1::RiverWindowV1;
 use crate::types::{
-    Config, DetachedOutput, Output, OverviewState, PendingWindow, Status, Window, Workspace,
+    Config, Output, OutputMemory, OverviewState, PendingWindow, Status, Window, Workspace,
     WorkspaceId, WorkspaceTarget,
 };
 use crate::workspaces;
@@ -53,9 +53,11 @@ pub struct WindowManager {
     pub scratchpad: Vec<Window>,
     /// Focus before the shown scratchpad window was shown, for Retract.
     pub scratchpad_prior_focus: Option<RiverWindowV1>,
-    /// Workspaces preserved when their output was removed, keyed by output
-    /// name; restored when an output with the same name reappears.
-    pub detached_outputs: HashMap<String, DetachedOutput>,
+    /// Per-output state kept while no output of that name is attached. The
+    /// workspaces themselves live on a surviving output or in
+    /// `workspace_pool`; this record restores their layout when the name
+    /// returns.
+    pub output_memory: HashMap<String, OutputMemory>,
     pub overview_state: Option<OverviewState>,
     pub status: Status,
     pub needs_refocus: bool,
@@ -78,9 +80,10 @@ pub struct WindowManager {
     pub mru: Vec<String>,
     /// Set while `cycle_focus_next`/`_prev` walks the list.
     pub mru_cycle: Option<MruCycle>,
-    /// Workspaces declared by `[[workspace]]` that have no output to live on
-    /// yet (startup or an all-outputs-gone state). Names are created here so a
-    /// binding or rule can refer to one before an output appears.
+    /// Workspaces with no output to live on: declared names created before
+    /// the first output appears, and every workspace of the last removed
+    /// output. Home is kept, so a same-name output restores them; with an
+    /// output present the reconcile pass merges whatever it cannot place.
     pub workspace_pool: Vec<Workspace>,
     /// Source of `WorkspaceId`s. Only ever grows, so an identity is never
     /// handed to a second workspace even after its owner is dropped.
@@ -97,7 +100,7 @@ impl WindowManager {
             pending_windows: Vec::new(),
             scratchpad: Vec::new(),
             scratchpad_prior_focus: None,
-            detached_outputs: HashMap::new(),
+            output_memory: HashMap::new(),
             overview_state: None,
             status: Status::None,
             needs_refocus: false,
@@ -140,11 +143,6 @@ impl WindowManager {
             .iter()
             .flat_map(|output| &output.workspace_list)
             .chain(self.workspace_pool.iter())
-            .chain(
-                self.detached_outputs
-                    .values()
-                    .flat_map(|output| &output.workspace_list),
-            )
             .any(|workspace| workspace.name.as_deref() == Some(name))
     }
 
@@ -237,9 +235,6 @@ impl WindowManager {
             unname(&mut output.workspace_list);
         }
         unname(&mut self.workspace_pool);
-        for detached in self.detached_outputs.values_mut() {
-            unname(&mut detached.workspace_list);
-        }
 
         for declaration in &config.workspace {
             if self.workspace_name_exists(&declaration.name) {
@@ -270,9 +265,52 @@ impl WindowManager {
         self.place_pooled_workspaces();
     }
 
-    /// Put pooled (no-output) declared workspaces on an output now that one
-    /// exists: preferred output when attached, otherwise the primary output.
-    fn place_pooled_workspaces(&mut self) {
+    /// Move a whole workspace object to another output, before that output's
+    /// tail. An explicit move is the only thing that changes a workspace's
+    /// home. Returns the moved identity; `None` when the target is not another
+    /// live output or the source is the dedicated tail (moving it would leave
+    /// an output without one).
+    pub fn move_workspace_to_output(
+        &mut self,
+        source: (usize, usize),
+        target_idx: usize,
+    ) -> Option<WorkspaceId> {
+        if source.0 == target_idx
+            || self.outputs.get(source.0)?.is_removed
+            || self.outputs.get(target_idx)?.is_removed
+        {
+            return None;
+        }
+        let source_output = &mut self.outputs[source.0];
+        let is_dedicated_tail = source.1 + 1 == source_output.workspace_list.len()
+            && source_output
+                .workspace_list
+                .get(source.1)
+                .is_some_and(workspaces::is_tail);
+        if is_dedicated_tail {
+            return None;
+        }
+        let mut workspace = source_output.workspace_list.remove(source.1);
+        let id = workspace.id;
+        if source_output.focused_workspace == id {
+            // The moved workspace left the source showing whatever took its
+            // place (the tail when it was the last ordinary workspace).
+            let idx = source
+                .1
+                .min(source_output.workspace_list.len().saturating_sub(1));
+            if let Some(replacement) = source_output.workspace_list.get(idx) {
+                source_output.focused_workspace = replacement.id;
+            }
+        }
+        workspace.home_output = self.outputs[target_idx].name.clone();
+        self.insert_before_tail(target_idx, workspace);
+        Some(id)
+    }
+
+    /// Put pooled workspaces on an output now that one exists: home output
+    /// when attached, otherwise the primary output. Workspaces keep their
+    /// home, so one visiting another output returns when its home does.
+    pub(crate) fn place_pooled_workspaces(&mut self) {
         if self.outputs.is_empty() {
             return;
         }
@@ -293,6 +331,12 @@ impl WindowManager {
                     primary
                 }
             };
+            // The compositor-side state this workspace's windows describe
+            // belonged to the output they left; the next pass must re-send it.
+            for window in &mut workspace.window_list {
+                window.geom.forget_sent();
+                window.geom.forget_fullscreen();
+            }
             self.insert_before_tail(output_idx, workspace);
             self.ensure_tail(output_idx);
         }
@@ -329,10 +373,6 @@ impl WindowManager {
         if let Some(previous) = self.previous_workspace
             && self.locate_workspace(previous).is_none()
             && self.workspace_pool.iter().all(|ws| ws.id != previous)
-            && self
-                .detached_outputs
-                .values()
-                .all(|output| output.workspace_list.iter().all(|ws| ws.id != previous))
         {
             self.previous_workspace = None;
         }
@@ -462,15 +502,18 @@ impl WindowManager {
         ws.window_list = source_list;
         ws.focused_window_idx = source_focus;
 
+        // An unnamed workspace follows the output where it is used; a named
+        // one stays attached to its declared home. This is the window-move
+        // half of the same rule window placement applies to a consumed tail.
+        let home = self.outputs[target.0].name.clone();
+        if let Some(target_ws) = self.outputs[target.0].workspace_list.get_mut(target.1)
+            && target_ws.name.is_none()
+        {
+            target_ws.home_output = home;
+        }
         if target_was_tail {
             // The tail became an ordinary workspace when the window landed on
             // it; a new one keeps the output ready for the next window.
-            let home = self.outputs[target.0].name.clone();
-            if let Some(target_ws) = self.outputs[target.0].workspace_list.get_mut(target.1)
-                && target_ws.name.is_none()
-            {
-                target_ws.home_output = home;
-            }
             self.ensure_tail(target.0);
         }
     }

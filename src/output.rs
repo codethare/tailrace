@@ -14,7 +14,7 @@ use crate::app::AppData;
 use crate::layout;
 use crate::river::river_layer_shell_output_v1::RiverLayerShellOutputV1;
 use crate::river::river_output_v1::{self, RiverOutputV1};
-use crate::types::{Output, Rectangle, Status};
+use crate::types::{Output, OutputMemory, Rectangle, Status};
 use crate::wm::WindowManager;
 
 /// A new river output appeared (river_window_manager_v1.output event).
@@ -99,8 +99,21 @@ pub fn output_event(
             false
         }
         river_output_v1::Event::Removed => {
-            let output = &mut wm.outputs[output_idx];
-            output.is_removed = true;
+            // Remember what the output name must bring back. The workspaces
+            // themselves are not copied: they merge into the primary survivor
+            // or the no-output pool inside the manage sequence, keeping their
+            // home and names. A workspace identity stays valid, so
+            // `previous_workspace` must not be cleared here.
+            if let Some(name) = wm.outputs[output_idx].name.clone() {
+                wm.output_memory.insert(
+                    name,
+                    OutputMemory {
+                        focused_workspace: wm.outputs[output_idx].focused_workspace,
+                        was_focused: wm.focused_output_idx == Some(output_idx),
+                    },
+                );
+            }
+            wm.outputs[output_idx].is_removed = true;
             wm.status = Status::Layout;
 
             // Adjust focus if the removed output was focused and surviving
@@ -115,19 +128,7 @@ pub fn output_event(
                 wm.needs_pointer_warp = true;
             }
 
-            // Clear previous_workspace if it pointed at the removed output.
-            // Only the identity matters: a position may already have shifted
-            // or may belong to a different workspace.
-            if let Some(previous) = wm.previous_workspace
-                && wm.outputs[output_idx]
-                    .workspace_list
-                    .iter()
-                    .any(|workspace| workspace.id == previous)
-            {
-                wm.previous_workspace = None;
-            }
-
-            true // manage_dirty: migrate/detach inside the manage sequence
+            true // manage_dirty: merge/pool inside the manage sequence
         }
         // river >= 0.4.6 reports how many capture sessions target this output;
         // not used yet (staying awake while captured, or not switching

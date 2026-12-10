@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: © 2026 Julian Andrews
 // SPDX-License-Identifier: 0BSD
 
-//! Output removal: migrating windows to a surviving output, and detaching
-//! workspaces when no output is left.
+//! Output removal and return: moving whole workspaces between outputs.
+//!
+//! A workspace is the unit that moves. Its `home_output` records where it
+//! belongs; removal never rewrites it, so nested removals preserve the
+//! original home and a same-name output can take its workspaces back.
 
-use crate::types::{DetachedOutput, Window};
+use crate::types::Workspace;
 use crate::wm::WindowManager;
+use crate::workspaces;
 
 /// Close windows whose close was requested in this manage sequence. Fullscreen
 /// release is *not* done here: `snap_to_finish` reconciles every window's
@@ -21,181 +25,170 @@ pub(super) fn close_closing_windows(wm: &mut WindowManager, output_idx: usize) {
     }
 }
 
-/// Migrate all windows of a removed output to a surviving output,
-/// workspace-by-workspace. Must run inside the manage sequence; the event
-/// handler only sets is_removed.
-pub(super) fn migrate_output_windows(
+/// Forget compositor-side state that described the output a window is
+/// leaving, so the next pass re-sends geometry and re-hands fullscreen off to
+/// the new output. `exit_fullscreen` releases the old handoff; it is harmless
+/// for a window coming out of the no-output pool, whose output is already
+/// gone.
+fn forget_output_state(workspace: &mut Workspace) {
+    for window in &mut workspace.window_list {
+        if window.geom.is_fullscreen {
+            window.river_window.exit_fullscreen();
+            window.geom.forget_fullscreen();
+        }
+        window.geom.forget_sent();
+    }
+}
+
+/// Merge a removed output's workspaces into the primary surviving output,
+/// before its tail, preserving relative order. Home is not rewritten: a
+/// workspace visiting from another output keeps that output as home. The
+/// settle pass afterwards prunes empty/unfocused unnamed workspaces (including
+/// the removed output's tail) and restores the one-tail invariant.
+pub(super) fn merge_output_workspaces(
     wm: &mut WindowManager,
     removed_idx: usize,
     survivor_idx: usize,
 ) {
-    let src_name = wm.outputs[removed_idx].name.clone();
-    let mut src_workspaces = std::mem::take(&mut wm.outputs[removed_idx].workspace_list);
-    {
-        let target = &mut wm.outputs[survivor_idx];
-        let target_len = target.workspace_list.len();
-        for (src_idx, src_ws) in src_workspaces.iter_mut().enumerate() {
-            if src_ws.window_list.is_empty() || target_len == 0 {
-                continue;
-            }
-            // Dynamic lists need not line up index-for-index; windows from a
-            // source position past the survivor's list land on its last
-            // workspace (the tail) so nothing is dropped. Output hotplug's
-            // full merge rules are a later ticket.
-            let dst_idx = src_idx.min(target_len - 1);
-            let dst_ws = &mut target.workspace_list[dst_idx];
-            for mut window in src_ws.window_list.drain(..) {
-                if window.geom.is_fullscreen {
-                    window.river_window.exit_fullscreen();
-                    window.geom.forget_fullscreen();
-                }
-                window.geom.former_output_name = src_name.clone();
-                dst_ws.window_list.push(window);
-                if dst_ws.focused_window_idx.is_none() {
-                    dst_ws.focused_window_idx = Some(dst_ws.window_list.len() - 1);
-                }
-            }
-            src_ws.focused_window_idx = None;
-        }
+    let mut removed = std::mem::take(&mut wm.outputs[removed_idx].workspace_list);
+    for workspace in &mut removed {
+        forget_output_state(workspace);
     }
-    wm.outputs[removed_idx].workspace_list = src_workspaces;
-}
-
-/// Preserve a removed output's workspaces keyed by its name. Any previously
-/// detached entry under the same name is closed out.
-pub(super) fn detach_output(wm: &mut WindowManager, removed_idx: usize) {
-    let Some(name) = wm.outputs[removed_idx].name.clone() else {
-        return; // no name: windows stay in the output for the cleanup pass
-    };
-    // Detached windows have no focus home. Remove them from MRU immediately;
-    // otherwise FocusWindowLast/cycle_focus can keep naming a window that is
-    // not in any workspace until some later manage pass.
-    let removed_ids: Vec<String> = wm.outputs[removed_idx]
+    let survivor = &mut wm.outputs[survivor_idx];
+    let insert_idx =
+        workspaces::tail_index(&survivor.workspace_list).unwrap_or(survivor.workspace_list.len());
+    survivor
         .workspace_list
-        .iter()
-        .flat_map(|workspace| workspace.window_list.iter())
-        .filter_map(|window| window.identifier.clone())
-        .collect();
-    for id in removed_ids {
-        wm.mru_remove(&id);
-    }
-    let detached = DetachedOutput {
-        workspace_list: std::mem::take(&mut wm.outputs[removed_idx].workspace_list),
-        focused_workspace: wm.outputs[removed_idx].focused_workspace,
-    };
-    if let Some(old) = wm.detached_outputs.insert(name, detached) {
-        for workspace in old.workspace_list {
-            for window in workspace.window_list {
-                if let Some(id) = window.identifier.as_deref() {
-                    wm.mru_remove(id);
-                }
-                window.river_window.close();
+        .splice(insert_idx..insert_idx, removed);
+}
+
+/// Keep a removed output's workspaces in the no-output pool when nothing
+/// survives. Home is preserved so a same-name output restores them, and a
+/// different output merges them by the same rules. Pooled windows cannot be
+/// focused, so drop them from the MRU before any action can name them.
+pub(super) fn pool_output_workspaces(wm: &mut WindowManager, removed_idx: usize) {
+    let removed = std::mem::take(&mut wm.outputs[removed_idx].workspace_list);
+    for workspace in &removed {
+        for window in &workspace.window_list {
+            if let Some(id) = window.identifier.as_deref() {
+                wm.mru_remove(id);
             }
         }
     }
+    wm.workspace_pool.extend(removed);
 }
 
-/// Move a detached output's windows into the fallback output's matching
-/// workspaces, tagging them with the detached output's name so they can
-/// return if it reappears.
-pub(super) fn migrate_detached_into(
-    wm: &mut WindowManager,
-    target_idx: usize,
-    key: &str,
-    detached: DetachedOutput,
-) {
-    let mut detached = detached;
-    {
-        let target = &mut wm.outputs[target_idx];
-        let target_len = target.workspace_list.len();
-        for (src_idx, src_ws) in detached.workspace_list.iter_mut().enumerate() {
-            if src_ws.window_list.is_empty() || target_len == 0 {
+/// Move every workspace whose home is an attached output's name back to it,
+/// from the no-output pool and from other outputs, preserving relative order.
+/// The saved focused workspace is restored when it still exists.
+///
+/// Home is intentionally left in place: the same workspace must be able to go
+/// home again after a later removal, and named workspaces stay attached to
+/// their output across activity. Only an explicit move/assign changes it.
+pub(super) fn restore_home_workspaces(wm: &mut WindowManager) -> bool {
+    let mut changed = false;
+    for target_idx in 0..wm.outputs.len() {
+        if wm.outputs[target_idx].is_removed {
+            continue;
+        }
+        let Some(name) = wm.outputs[target_idx].name.clone() else {
+            continue;
+        };
+        let memory = wm.output_memory.remove(&name);
+        let mut moved: Vec<Workspace> = Vec::new();
+
+        let mut pool_idx = 0;
+        while pool_idx < wm.workspace_pool.len() {
+            if wm.workspace_pool[pool_idx].home_output.as_deref() == Some(name.as_str()) {
+                moved.push(wm.workspace_pool.remove(pool_idx));
+            } else {
+                pool_idx += 1;
+            }
+        }
+
+        for source_idx in 0..wm.outputs.len() {
+            if source_idx == target_idx || wm.outputs[source_idx].is_removed {
                 continue;
             }
-            let dst_idx = src_idx.min(target_len - 1);
-            let dst_ws = &mut target.workspace_list[dst_idx];
-            for mut window in src_ws.window_list.drain(..) {
-                if window.geom.is_fullscreen {
-                    window.river_window.exit_fullscreen();
-                    window.geom.forget_fullscreen();
-                }
-                if window.geom.former_output_name.is_none() {
-                    window.geom.former_output_name = Some(key.to_string());
-                }
-                dst_ws.window_list.push(window);
-                if dst_ws.focused_window_idx.is_none() {
-                    dst_ws.focused_window_idx = Some(dst_ws.window_list.len() - 1);
+            let mut ws_idx = 0;
+            while ws_idx < wm.outputs[source_idx].workspace_list.len() {
+                if wm.outputs[source_idx].workspace_list[ws_idx]
+                    .home_output
+                    .as_deref()
+                    == Some(name.as_str())
+                {
+                    let workspace = wm.outputs[source_idx].workspace_list.remove(ws_idx);
+                    if wm.outputs[source_idx].focused_workspace == workspace.id {
+                        let replacement_idx = ws_idx.min(
+                            wm.outputs[source_idx]
+                                .workspace_list
+                                .len()
+                                .saturating_sub(1),
+                        );
+                        if let Some(replacement) =
+                            wm.outputs[source_idx].workspace_list.get(replacement_idx)
+                        {
+                            wm.outputs[source_idx].focused_workspace = replacement.id;
+                        }
+                    }
+                    moved.push(workspace);
+                } else {
+                    ws_idx += 1;
                 }
             }
         }
-    }
-}
 
-/// Move windows whose former_output_name matches `dst_name` from src to dst.
-/// Returns true if anything moved. Replicates rill-ed's focus-index fixup.
-pub(super) fn migrate_windows_by_name(
-    wm: &mut WindowManager,
-    src_idx: usize,
-    dst_idx: usize,
-    ws_idx: usize,
-    dst_name: &str,
-) -> bool {
-    let src_list = std::mem::take(&mut wm.outputs[src_idx].workspace_list[ws_idx].window_list);
-    let src_focus = wm.outputs[src_idx].workspace_list[ws_idx].focused_window_idx;
-
-    let mut moved: Vec<Window> = Vec::new();
-    let mut kept: Vec<Window> = Vec::new();
-    let mut removed_idxs: Vec<usize> = Vec::new();
-    for (i, mut window) in src_list.into_iter().enumerate() {
-        if window.geom.former_output_name.as_deref() == Some(dst_name) {
-            // The compositor-side fullscreen belonged to the old output; let
-            // the reconciliation pass hand it to the window's new output.
-            if window.geom.is_fullscreen {
-                window.river_window.exit_fullscreen();
-                window.geom.forget_fullscreen();
-            }
-            window.geom.former_output_name = None;
-            removed_idxs.push(i);
-            moved.push(window);
-        } else {
-            kept.push(window);
+        if moved.is_empty() && memory.is_none() {
+            continue;
         }
-    }
-    if moved.is_empty() {
-        wm.outputs[src_idx].workspace_list[ws_idx].window_list = kept;
-        return false;
-    }
-
-    // rill-ed removes indices in descending order and fixes up focus per
-    // removal; apply the same rule over the same order.
-    let mut focus = src_focus;
-    for &i in removed_idxs.iter().rev() {
-        if let Some(f) = focus
-            && f >= i
+        changed = true;
+        let first_restored = moved.first().map(|workspace| workspace.id);
+        for workspace in &mut moved {
+            forget_output_state(workspace);
+        }
         {
-            focus = if f > 0 { Some(f - 1) } else { None };
+            let target = &mut wm.outputs[target_idx];
+            let insert_idx = workspaces::tail_index(&target.workspace_list)
+                .unwrap_or(target.workspace_list.len());
+            for (offset, workspace) in moved.into_iter().enumerate() {
+                target.workspace_list.insert(insert_idx + offset, workspace);
+            }
+            let saved_focus = memory
+                .filter(|memory| {
+                    target
+                        .workspace_list
+                        .iter()
+                        .any(|workspace| workspace.id == memory.focused_workspace)
+                })
+                .map(|memory| memory.focused_workspace);
+            let fallback_focus = first_restored
+                .filter(|&id| {
+                    target
+                        .workspace_list
+                        .iter()
+                        .any(|workspace| workspace.id == id)
+                })
+                .or_else(|| {
+                    target
+                        .workspace_list
+                        .iter()
+                        .find(|workspace| !workspaces::is_tail(workspace))
+                        .map(|workspace| workspace.id)
+                });
+            target.focused_workspace = saved_focus
+                .or(fallback_focus)
+                .or_else(|| target.workspace_list.last().map(|workspace| workspace.id))
+                .unwrap_or(target.focused_workspace);
+        }
+        if memory.is_some_and(|memory| memory.was_focused) {
+            wm.focused_output_idx = Some(target_idx);
+            wm.needs_pointer_warp = true;
         }
     }
-
-    // Insert at the front in reverse so the moved windows keep their
-    // original relative order at the destination.
-    {
-        let dst_ws = &mut wm.outputs[dst_idx].workspace_list[ws_idx];
-        for window in moved.into_iter().rev() {
-            dst_ws.window_list.insert(0, window);
-        }
-        if dst_ws.focused_window_idx.is_none() {
-            dst_ws.focused_window_idx = Some(0);
-        }
-    }
-
-    let src_ws = &mut wm.outputs[src_idx].workspace_list[ws_idx];
-    src_ws.window_list = kept;
-    src_ws.focused_window_idx = focus;
-    true
+    changed
 }
 
-/// Fixup `focused` after `removed_idx` is swap-removed from a list of
+/// Fixup `focused` after `removed_idx` is removed in order from a list of
 /// `old_len` entries (rill-ed layout.zig, unit-tested there too).
 pub(super) fn fixup_indices_after_output_removal(
     focused: &mut Option<usize>,

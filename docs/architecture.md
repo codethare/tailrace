@@ -61,8 +61,9 @@ with `render_finish`.
    flag clears. A background fullscreen window keeps WM geometry.
    Maximize-to-edges covers `non_exclusive` without widening the slot, so its
    neighbours stay put underneath it.
-2. `layout::apply` handles pending windows, removed outputs (migrate or
-   detach) and restored outputs, then `apply_focus_and_borders`.
+2. `layout::apply` handles pending windows, removed outputs (whole workspaces
+   merge into the primary survivor or the no-output pool) and restored outputs
+   (home workspaces return), then `apply_focus_and_borders`.
 3. `layout::snap_to_finish` sets `current = finish` and issues the protocol
    requests through `layout::common::place_window`: `propose_dimensions` with
    `set_dimension_bounds` (skipped while `geom.capture_sessions > 0`, so a
